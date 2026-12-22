@@ -35,19 +35,5 @@ pool.on("error", (error) => {
     console.error("Unexpected database error:", error.message);
 });
 
-pool.query(`
-    SELECT
-        current_database() AS database_name,
-        current_schema() AS schema_name,
-        COUNT(*) AS restaurant_count
-    FROM restaurants
-`)
-.then((result) => {
-    console.log("Database diagnostic:", result.rows[0]);
-})
-.catch((error) => {
-    console.error("Database diagnostic failed:", error.message);
-});
-
 export default pool;
 
