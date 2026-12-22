@@ -53,7 +53,10 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
              FROM restaurant_memberships rm
              JOIN users u ON u.id = rm.user_id
              JOIN branches b ON b.restaurant_id = rm.restaurant_id
+             JOIN restaurants r ON r.id = b.restaurant_id
              WHERE u.firebase_uid = $1 AND b.id = $2
+               AND b.status = 'active'
+               AND r.status = 'active'
                AND rm.status = 'active'
                AND (rm.branch_id IS NULL OR rm.branch_id = b.id)
              FOR SHARE OF rm`,
@@ -229,7 +232,7 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId,
             `INSERT INTO orders (branch_id, user_id, table_id, order_number, order_type, currency,
                 subtotal, tax_amount, service_charge, discount_amount, total, delivery_address, customer_note)
              VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0, 0, 0, $7, $8)
-             RETURNING id, order_number, status, order_type, currency`,
+             RETURNING id, branch_id, order_number, status, order_type, currency`,
             [branchId, userId, tableId, `ORD-${orderIdNumber}`, orderType, currency, deliveryAddress, customerNote]);
         const order = orderResult.rows[0];
         let subtotalCents = 0n;

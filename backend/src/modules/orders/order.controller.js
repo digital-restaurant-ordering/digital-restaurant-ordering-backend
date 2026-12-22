@@ -17,7 +17,11 @@ export async function getMyOrderById(req, res, next) {
 
 export async function patchOrderStatus(req, res, next) {
     const { id } = req.params;
-    const { status, note = null } = req.body ?? {};
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) {
+        return fail(res, 400, "Request body must be a JSON object.");
+    }
+    const { status, note = null } = body;
     if (!UUID.test(id ?? "")) return fail(res, 400, "A valid order id is required.");
     if (!ORDER_STATUSES.has(status)) return fail(res, 400, "status must be accepted, preparing, ready, completed, or canceled.");
     if (note !== null && (typeof note !== "string" || note.length > 1000)) {
@@ -25,6 +29,13 @@ export async function patchOrderStatus(req, res, next) {
     }
     try {
         const order = await transitionOrder({ orderId: id, firebaseUid: req.user.uid, nextStatus: status, note: note?.trim() ?? null });
+        const io = req.app.get("io");
+        io.to(`order:${order.id}`).emit("order:status_updated", {
+            order_id: order.id,
+            order_number: order.order_number,
+            status: order.status,
+            updated_at: order.updated_at
+        });
         return res.json({ success: true, order });
     } catch (error) {
         return next(error);
@@ -52,6 +63,9 @@ export async function getMyOrders(req, res, next) {
 
 export async function postOrder(req, res, next) {
     const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) {
+        return fail(res, 400, "Request body must be a JSON object.");
+    }
     const { branch_id: branchId, order_type: orderType, table_id: tableId = null,
         delivery_address: deliveryAddress = null, customer_note: customerNote = null,
         items } = body;
@@ -95,6 +109,8 @@ export async function postOrder(req, res, next) {
         const order = await createOrder({ firebaseUid: req.user.uid, branchId, orderType,
             tableId, deliveryAddress: deliveryAddress?.trim() ?? null,
             customerNote: customerNote?.trim() ?? null, items });
+        const io = req.app.get("io");
+        io.to(`branch:${order.branch_id}`).emit("order:new", { order });
         return res.status(201).json({ success: true, order });
     } catch (error) {
         return next(error);

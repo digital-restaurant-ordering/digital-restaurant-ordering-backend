@@ -25,6 +25,7 @@ export async function getMenuItemById(req, res, next) {
 
 export async function postMenuItem(req, res, next) {
     const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) return fail(res, 400, "Request body must be a JSON object.");
     const { category_id: categoryId, name, description, image_url: imageUrl, branch_id: branchId, price, currency = "USD" } = body;
     if (!UUID.test(categoryId ?? "")) return fail(res, 400, "A valid category_id is required.");
     if (typeof name !== "string" || !name.trim() || name.trim().length > 150) return fail(res, 400, "name must be a non-empty string of at most 150 characters.");

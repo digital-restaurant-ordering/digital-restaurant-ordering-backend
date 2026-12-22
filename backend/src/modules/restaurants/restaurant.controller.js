@@ -26,6 +26,9 @@ export async function patchRestaurant(req, res, next) {
     if (!UUID.test(id ?? "")) return fail(res, 400, "A valid restaurant id is required.");
 
     const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) {
+        return fail(res, 400, "Request body must be a JSON object.");
+    }
     const changes = {};
     if (body.name !== undefined) {
         if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 150) {

@@ -49,5 +49,11 @@ export async function updateCategory(id, changes, firebaseUid) {
         [id, changes.name ?? null, changes.description !== undefined, changes.description ?? null,
             changes.sortOrder ?? null, changes.isActive ?? null, firebaseUid]
     );
-    return rows[0] ?? null;
+    if (rows[0]) return rows[0];
+
+    const existing = await pool.query("SELECT 1 FROM categories WHERE id = $1", [id]);
+    if (existing.rowCount) {
+        throw Object.assign(new Error("Active restaurant-wide admin or manager membership required."), { status: 403 });
+    }
+    return null;
 }
