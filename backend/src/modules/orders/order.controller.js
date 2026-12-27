@@ -1,8 +1,114 @@
-import { createOrder, getMyOrder, listMyOrders, transitionOrder } from "./order.service.js";
+import { createOrder, getBranchDashboardSummary, getBranchOrderDetails, getMyOrder, listBranchOrders, listMyOrders, transitionOrder } from "./order.service.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "canceled"]);
+const ALL_ORDER_STATUSES = new Set(["placed", "accepted", "preparing", "ready", "completed", "canceled", "refunded"]);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
+
+export async function getBranchOrders(req, res, next) {
+    const { branchId } = req.params;
+    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
+
+    const rawRestaurantId = req.query.restaurant_id;
+    const restaurantId = rawRestaurantId === undefined ? null : rawRestaurantId;
+    if (restaurantId !== null && !UUID.test(restaurantId)) {
+        return fail(res, 400, "restaurant_id must be a valid UUID.");
+    }
+
+    const rawStatus = req.query.status;
+    const status = rawStatus === undefined ? null : rawStatus;
+    if (status !== null && !ALL_ORDER_STATUSES.has(status)) {
+        return fail(res, 400, "status must be placed, accepted, preparing, ready, completed, canceled, or refunded.");
+    }
+
+    const rawLimit = req.query.limit;
+    const rawOffset = req.query.offset;
+    const limit = rawLimit === undefined ? 20 : Number(rawLimit);
+    const offset = rawOffset === undefined ? 0 : Number(rawOffset);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return fail(res, 400, "limit must be an integer between 1 and 100.");
+    }
+    if (!Number.isInteger(offset) || offset < 0) {
+        return fail(res, 400, "offset must be a non-negative integer.");
+    }
+
+    try {
+        const result = await listBranchOrders({
+            firebaseUid: req.user.uid,
+            branchId,
+            restaurantId,
+            status,
+            limit,
+            offset
+        });
+        return res.json({
+            success: true,
+            branch: result.branch,
+            orders: result.orders,
+            pagination: { limit, offset, total: result.total }
+        });
+    } catch (error) {
+        return next(error);
+    }
+}
+
+export async function getBranchSummary(req, res, next) {
+    const { branchId } = req.params;
+    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
+
+    const rawRestaurantId = req.query.restaurant_id;
+    const restaurantId = rawRestaurantId === undefined ? null : rawRestaurantId;
+    if (restaurantId !== null && !UUID.test(restaurantId)) {
+        return fail(res, 400, "restaurant_id must be a valid UUID.");
+    }
+
+    try {
+        const result = await getBranchDashboardSummary({
+            firebaseUid: req.user.uid,
+            branchId,
+            restaurantId
+        });
+        return res.json({
+            success: true,
+            branch: result.branch,
+            summary: result.summary
+        });
+    } catch (error) {
+        return next(error);
+    }
+}
+
+export async function getBranchOrderById(req, res, next) {
+    const { branchId, orderId } = req.params;
+    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
+    if (!UUID.test(orderId ?? "")) return fail(res, 400, "A valid orderId is required.");
+
+    const rawRestaurantId = req.query.restaurant_id;
+    const restaurantId = rawRestaurantId === undefined ? null : rawRestaurantId;
+    if (restaurantId !== null && !UUID.test(restaurantId)) {
+        return fail(res, 400, "restaurant_id must be a valid UUID.");
+    }
+
+    try {
+        const result = await getBranchOrderDetails({
+            firebaseUid: req.user.uid,
+            branchId,
+            orderId,
+            restaurantId
+        });
+        return result
+            ? res.json({
+                success: true,
+                branch: result.branch,
+                order: result.order,
+                customer: result.customer,
+                items: result.items
+            })
+            : fail(res, 404, "Order not found.");
+    } catch (error) {
+        return next(error);
+    }
+}
 
 export async function getMyOrderById(req, res, next) {
     const { id } = req.params;
@@ -32,6 +138,14 @@ export async function patchOrderStatus(req, res, next) {
         const io = req.app.get("io");
         io.to(`order:${order.id}`).emit("order:status_updated", {
             order_id: order.id,
+            branch_id: order.branch_id,
+            order_number: order.order_number,
+            status: order.status,
+            updated_at: order.updated_at
+        });
+        io.to(`branch:${order.branch_id}`).emit("order:status_updated", {
+            order_id: order.id,
+            branch_id: order.branch_id,
             order_number: order.order_number,
             status: order.status,
             updated_at: order.updated_at

@@ -40,11 +40,20 @@ export const authorize = (...roles) => async (req, res, next) => {
             `SELECT 1
              FROM restaurant_memberships rm
              JOIN users u ON u.id = rm.user_id
+             LEFT JOIN branches b ON b.id = $4::uuid
+                                  AND b.restaurant_id = rm.restaurant_id
+                                  AND b.status = 'active'
+             JOIN restaurants r ON r.id = rm.restaurant_id AND r.status = 'active'
              WHERE u.firebase_uid = $1
                AND rm.restaurant_id = $2
                AND rm.status = 'active'
                AND rm.role = ANY($3::varchar[])
-               AND (rm.branch_id IS NULL OR rm.branch_id = $4::uuid)
+               AND (
+                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    OR (rm.role = 'manager' AND rm.branch_id = b.id)
+                    OR (rm.role NOT IN ('admin', 'manager')
+                        AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
+               )
              LIMIT 1`,
             [req.user.uid, restaurantId, roles, branchId]
         );

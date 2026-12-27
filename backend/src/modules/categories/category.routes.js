@@ -5,6 +5,6 @@ import { getCategories, patchCategory, postCategory } from "./category.controlle
 
 const router = Router();
 router.get("/", getCategories);
-router.post("/", authenticate, authorize("admin", "manager"), postCategory);
+router.post("/", authenticate, authorize("admin"), postCategory);
 router.patch("/:id", authenticate, patchCategory);
 export default router;

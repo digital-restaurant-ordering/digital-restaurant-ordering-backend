@@ -62,6 +62,36 @@ export const getUserByFirebaseUid = async (uid) => {
     return result.rows[0] || null;
 };
 
+// Return the authenticated user's active, currently usable memberships.
+// A null branch_id represents a restaurant-wide membership; a non-null value
+// is returned only while that branch and its restaurant are active.
+export const getActiveMembershipsByUserId = async (userId) => {
+    const result = await pool.query(
+        `SELECT
+            rm.id,
+            rm.restaurant_id,
+            r.name AS restaurant_name,
+            rm.branch_id,
+            b.name AS branch_name,
+            rm.role,
+            rm.status
+         FROM restaurant_memberships rm
+         JOIN restaurants r ON r.id = rm.restaurant_id
+         LEFT JOIN branches b
+           ON b.id = rm.branch_id
+          AND b.restaurant_id = rm.restaurant_id
+          AND b.status = 'active'
+         WHERE rm.user_id = $1
+           AND rm.status = 'active'
+           AND r.status = 'active'
+           AND (rm.branch_id IS NULL OR b.id IS NOT NULL)
+         ORDER BY r.name, b.name NULLS FIRST, rm.role, rm.id`,
+        [userId]
+    );
+
+    return result.rows;
+};
+
 // Update the authenticated user's own profile.
 export const updateUserProfile = async (uid, profile) => {
     const { full_name, phone } = profile;

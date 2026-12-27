@@ -20,12 +20,12 @@ export async function createCategory({ firebaseUid, restaurantId, name, descript
              JOIN users u ON u.id = rm.user_id
              WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2
                AND rm.branch_id IS NULL AND rm.status = 'active'
-               AND rm.role IN ('admin', 'manager')
+               AND rm.role = 'admin'
          )
          RETURNING id, restaurant_id, name, description, sort_order, is_active, created_at, updated_at`,
         [firebaseUid, restaurantId, name, description ?? null, sortOrder]
     );
-    if (!rows[0]) throw Object.assign(new Error("Active restaurant-wide admin or manager membership required."), { status: 403 });
+    if (!rows[0]) throw Object.assign(new Error("Active restaurant-wide Admin membership required."), { status: 403 });
     return rows[0];
 }
 
@@ -43,7 +43,7 @@ export async function updateCategory(id, changes, firebaseUid) {
              JOIN categories c ON c.restaurant_id = rm.restaurant_id
              WHERE u.firebase_uid = $7 AND c.id = categories.id
                AND rm.branch_id IS NULL AND rm.status = 'active'
-               AND rm.role IN ('admin', 'manager')
+               AND rm.role = 'admin'
          )
          RETURNING id, restaurant_id, name, description, sort_order, is_active, created_at, updated_at`,
         [id, changes.name ?? null, changes.description !== undefined, changes.description ?? null,
@@ -53,7 +53,7 @@ export async function updateCategory(id, changes, firebaseUid) {
 
     const existing = await pool.query("SELECT 1 FROM categories WHERE id = $1", [id]);
     if (existing.rowCount) {
-        throw Object.assign(new Error("Active restaurant-wide admin or manager membership required."), { status: 403 });
+        throw Object.assign(new Error("Active restaurant-wide Admin membership required."), { status: 403 });
     }
     return null;
 }

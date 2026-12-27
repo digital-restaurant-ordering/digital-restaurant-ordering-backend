@@ -22,6 +22,13 @@ function response() {
     };
 }
 
+const socketApp = {
+    get(name) {
+        assert.equal(name, "io");
+        return { to: () => ({ emit() {} }) };
+    }
+};
+
 test("rejects an invalid order before opening a database connection", async (t) => {
     const connect = t.mock.method(pool, "connect", async () => assert.fail("unexpected database connection"));
     const res = response();
@@ -109,7 +116,7 @@ test("lets an authorized cook advance an order and records history atomically", 
             }
             if (statement.startsWith("UPDATE orders")) {
                 assert.deepEqual(params, [orderId, "preparing", "accepted"]);
-                return { rowCount: 1, rows: [{ id: orderId, status: "preparing", order_number: "ORD-1", total: "10.50" }] };
+                return { rowCount: 1, rows: [{ id: orderId, branch_id: branchId, status: "preparing", order_number: "ORD-1", total: "10.50" }] };
             }
             if (statement.startsWith("INSERT INTO order_history")) {
                 assert.deepEqual(params, [orderId, "database-cook-id", "preparing", "Started cooking"]);
@@ -121,11 +128,73 @@ test("lets an authorized cook advance an order and records history atomically", 
     };
     t.mock.method(pool, "connect", async () => client);
 
+    const emitted = [];
     const res = response();
-    await patchOrderStatus({ params: { id: orderId }, body: { status: "preparing", note: "Started cooking" }, user: { uid: "firebase-cook" } }, res, assert.fail);
+    await patchOrderStatus({
+        params: { id: orderId }, body: { status: "preparing", note: "Started cooking" }, user: { uid: "firebase-cook" },
+        app: { get: () => ({ to: (room) => ({ emit: (event, payload) => emitted.push({ room, event, payload }) }) }) },
+    }, res, assert.fail);
     assert.equal(res.body.order.status, "preparing");
+    assert.deepEqual(emitted.map(({ room, event }) => [room, event]), [
+        [`order:${orderId}`, "order:status_updated"],
+        [`branch:${branchId}`, "order:status_updated"],
+    ]);
+    assert.equal(emitted[0].payload.branch_id, branchId);
+    assert.deepEqual(emitted[0].payload, emitted[1].payload);
     assert.equal(statements.at(-2), "COMMIT");
     assert.equal(statements.at(-1), "RELEASE");
+});
+
+test("status authorization requires active exact-branch operational membership and preserves Admin and Manager access", async (t) => {
+    const orderId = "018f47c2-7b2a-7cc3-8a9e-123456789abc";
+    const orderBranch = "018f47c2-7b2a-7cc3-8a9e-123456789abd";
+    const otherBranch = "018f47c2-7b2a-7cc3-8a9e-123456789abe";
+    const scenarios = [
+        { uid: "wide-cook", role: "cook", branch: null, next: "preparing", allowed: false },
+        { uid: "wide-server", role: "server", branch: null, next: "accepted", allowed: false },
+        { uid: "wide-cashier", role: "cashier", branch: null, next: "accepted", allowed: false },
+        { uid: "assigned-cook", role: "cook", branch: orderBranch, next: "preparing", allowed: true },
+        { uid: "wrong-branch-server", role: "server", branch: otherBranch, next: "accepted", allowed: false },
+        { uid: "wide-admin", role: "admin", branch: null, next: "accepted", allowed: true },
+        { uid: "assigned-manager", role: "manager", branch: orderBranch, next: "preparing", allowed: true },
+        { uid: "inactive-cashier", role: "cashier", branch: orderBranch, next: "accepted", active: false, allowed: false },
+    ];
+
+    for (const scenario of scenarios) {
+        await t.test(`${scenario.uid} ${scenario.allowed ? "is authorized" : "is denied"}`, async (st) => {
+            const client = {
+                async query(sql) {
+                    const statement = sql.trim();
+                    if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
+                    if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+                        return { rowCount: 1, rows: [{ id: orderId, branch_id: orderBranch, status: scenario.next === "preparing" ? "accepted" : "placed" }] };
+                    }
+                    if (statement.includes("FROM restaurant_memberships rm")) {
+                        assert.match(statement, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
+                        assert.match(statement, /rm\.role IN \('manager', 'cook', 'server', 'cashier'\) AND rm\.branch_id = b\.id/);
+                        assert.doesNotMatch(statement, /rm\.branch_id IS NULL OR rm\.branch_id = b\.id/);
+                        const exactScope = scenario.branch === orderBranch || (scenario.role === "admin" && scenario.branch === null);
+                        return exactScope && scenario.active !== false
+                            ? { rowCount: 1, rows: [{ user_id: "staff-db-id", role: scenario.role }] }
+                            : { rowCount: 0, rows: [] };
+                    }
+                    if (statement.startsWith("UPDATE orders") || statement.startsWith("INSERT INTO order_history")) return { rowCount: 1, rows: [{ id: orderId }] };
+                    assert.fail(`Unexpected SQL: ${statement}`);
+                },
+                release() {},
+            };
+            st.mock.method(pool, "connect", async () => client);
+            let forwarded;
+            await patchOrderStatus({
+                params: { id: orderId },
+                body: { status: scenario.next },
+                user: { uid: scenario.uid },
+                app: socketApp,
+            }, response(), (error) => { forwarded = error; });
+            assert.equal(Boolean(forwarded), !scenario.allowed);
+            if (!scenario.allowed) assert.equal(forwarded.status, 403);
+        });
+    }
 });
 
 test("rejects invalid order transitions and rolls back", async (t) => {
@@ -231,7 +300,8 @@ test("creates an order from database prices and commits its item and modifier sn
             order_type: "pickup",
             items: [{ menu_item_id: menuItemId, quantity: 2, modifier_ids: [modifierId] }]
         },
-        user: { uid: "firebase-customer" }
+        user: { uid: "firebase-customer" },
+        app: socketApp
     }, res, assert.fail);
 
     assert.equal(res.statusCode, 201);

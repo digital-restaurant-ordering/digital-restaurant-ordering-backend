@@ -53,16 +53,19 @@ export async function createMenuItem({ firebaseUid, categoryId, name, descriptio
             throw error;
         }
         const membership = await client.query(
-            `SELECT rm.branch_id FROM restaurant_memberships rm
+            `SELECT rm.branch_id, rm.role FROM restaurant_memberships rm
              JOIN users u ON u.id = rm.user_id
              WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2
                AND rm.status = 'active' AND rm.role IN ('admin', 'manager')
-               AND rm.branch_id IS NULL
+               AND (
+                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    OR (rm.role = 'manager' AND rm.branch_id = $3::uuid)
+               )
              FOR SHARE OF rm`,
-            [firebaseUid, category.rows[0].restaurant_id]
+            [firebaseUid, category.rows[0].restaurant_id, branchId ?? null]
         );
         if (!membership.rowCount) {
-            const error = new Error("Active restaurant-wide admin or manager membership required.");
+            const error = new Error("An active restaurant-wide Admin membership or an active Manager membership for the target branch is required.");
             error.status = 403;
             throw error;
         }

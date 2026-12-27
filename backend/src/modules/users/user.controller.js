@@ -2,6 +2,7 @@
 import {
     syncUser,
     getUserByFirebaseUid,
+    getActiveMembershipsByUserId,
     updateUserProfile
 } from "./user.service.js";
 
@@ -47,6 +48,28 @@ export const getMyProfile = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Could not retrieve user profile."
+        });
+    }
+};
+
+// GET /api/v1/users/me/memberships
+export const getMyMemberships = async (req, res) => {
+    try {
+        const user = await getUserByFirebaseUid(req.user.uid);
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User profile not found. Please synchronize your profile first."
+            });
+        }
+
+        const memberships = await getActiveMembershipsByUserId(user.id);
+        return res.status(200).json({ success: true, memberships });
+    } catch (error) {
+        console.error("Get user memberships error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Could not retrieve user memberships."
         });
     }
 };

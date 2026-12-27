@@ -1,4 +1,4 @@
-import { getRestaurant, listRestaurants, updateRestaurant } from "./restaurant.service.js";
+import { getRestaurant, listDashboardBranches, listPublicBranches, listRestaurants, updateRestaurant } from "./restaurant.service.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESTAURANT_STATUSES = new Set(["active", "inactive", "suspended"]);
@@ -18,6 +18,29 @@ export async function getRestaurantById(req, res, next) {
         return restaurant
             ? res.json({ success: true, restaurant })
             : fail(res, 404, "Restaurant not found.");
+    } catch (error) { return next(error); }
+}
+
+export async function getDashboardBranches(req, res, next) {
+    const { id } = req.params;
+    if (!UUID.test(id ?? "")) return fail(res, 400, "A valid restaurant id is required.");
+    try {
+        const branches = await listDashboardBranches(id, req.user.uid);
+        if (branches === null) {
+            return fail(res, 403, "An active Admin or branch-specific Manager membership is required for this restaurant.");
+        }
+        return res.json({ success: true, branches });
+    } catch (error) { return next(error); }
+}
+
+export async function getPublicBranches(req, res, next) {
+    const { id } = req.params;
+    if (!UUID.test(id ?? "")) return fail(res, 400, "A valid restaurant id is required.");
+    try {
+        const branches = await listPublicBranches(id);
+        return branches === null
+            ? fail(res, 404, "Restaurant not found.")
+            : res.json({ success: true, branches });
     } catch (error) { return next(error); }
 }
 

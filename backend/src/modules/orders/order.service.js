@@ -58,7 +58,10 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
                AND b.status = 'active'
                AND r.status = 'active'
                AND rm.status = 'active'
-               AND (rm.branch_id IS NULL OR rm.branch_id = b.id)
+               AND (
+                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    OR (rm.role IN ('manager', 'cook', 'server', 'cashier') AND rm.branch_id = b.id)
+               )
              FOR SHARE OF rm`,
             [firebaseUid, order.branch_id]
         );
@@ -91,6 +94,201 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
     } finally {
         client.release(releaseError);
     }
+}
+
+export async function authorizeBranchDashboard(firebaseUid, branchId, restaurantId = null) {
+    const { rows } = await pool.query(
+        `SELECT b.id, b.restaurant_id, b.name
+         FROM restaurant_memberships rm
+         JOIN users u ON u.id = rm.user_id
+         JOIN branches b ON b.restaurant_id = rm.restaurant_id
+         JOIN restaurants r ON r.id = b.restaurant_id
+         WHERE u.firebase_uid = $1
+           AND b.id = $2
+           AND b.status = 'active'
+           AND r.status = 'active'
+           AND rm.status = 'active'
+           AND ($3::uuid IS NULL OR b.restaurant_id = $3)
+           AND (
+                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role = 'manager' AND rm.branch_id = b.id)
+           )
+         LIMIT 1`,
+        [firebaseUid, branchId, restaurantId]
+    );
+    return rows[0] ?? null;
+}
+
+export async function listBranchOrders({ firebaseUid, branchId, restaurantId = null, status = null, limit = 20, offset = 0 }) {
+    const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
+    if (!branch) {
+        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+    }
+
+    const [ordersResult, countResult] = await Promise.all([
+        pool.query(
+            `SELECT o.id, o.branch_id, o.table_id, o.order_number, o.order_type,
+                    o.status, o.currency, o.subtotal, o.tax_amount, o.service_charge,
+                    o.discount_amount, o.total, u.full_name AS customer_name,
+                    o.created_at, o.updated_at
+             FROM orders o
+             JOIN users u ON u.id = o.user_id
+             WHERE o.branch_id = $1
+               AND ($2::varchar IS NULL OR o.status = $2)
+             ORDER BY o.created_at DESC, o.id DESC
+             LIMIT $3 OFFSET $4`,
+            [branch.id, status, limit, offset]
+        ),
+        pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM orders o
+             WHERE o.branch_id = $1
+               AND ($2::varchar IS NULL OR o.status = $2)`,
+            [branch.id, status]
+        )
+    ]);
+
+    return {
+        branch,
+        orders: ordersResult.rows,
+        total: countResult.rows[0]?.total ?? 0
+    };
+}
+
+export async function getBranchDashboardSummary({ firebaseUid, branchId, restaurantId = null }) {
+    const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
+    if (!branch) {
+        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+    }
+
+    const [statusResult, salesResult, recentResult] = await Promise.all([
+        pool.query(
+            `SELECT o.status, COUNT(*)::int AS count
+             FROM orders o
+             WHERE o.branch_id = $1
+             GROUP BY o.status
+             ORDER BY o.status`,
+            [branch.id]
+        ),
+        pool.query(
+            `SELECT p.currency,
+                    COUNT(*)::int AS paid_payment_count,
+                    COALESCE(SUM(p.amount), 0)::text AS gross_paid_revenue
+             FROM payments p
+             JOIN orders o ON o.id = p.order_id
+             WHERE o.branch_id = $1
+               AND p.status = 'paid'
+             GROUP BY p.currency
+             ORDER BY p.currency`,
+            [branch.id]
+        ),
+        pool.query(
+            `SELECT o.id, o.branch_id, o.order_number, o.order_type, o.status,
+                    o.currency, o.total, u.full_name AS customer_name, o.created_at
+             FROM orders o
+             JOIN users u ON u.id = o.user_id
+             WHERE o.branch_id = $1
+             ORDER BY o.created_at DESC, o.id DESC
+             LIMIT 5`,
+            [branch.id]
+        )
+    ]);
+
+    const ordersByStatus = statusResult.rows;
+    const totalOrders = ordersByStatus.reduce((sum, row) => sum + Number(row.count), 0);
+
+    return {
+        branch,
+        summary: {
+            period: { scope: "all_time", from: null, to: null },
+            total_orders: totalOrders,
+            orders_by_status: ordersByStatus,
+            sales_by_currency: salesResult.rows,
+            recent_orders: recentResult.rows
+        }
+    };
+}
+
+export async function getBranchOrderDetails({ firebaseUid, branchId, orderId, restaurantId = null }) {
+    const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
+    if (!branch) {
+        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+    }
+
+    const { rows } = await pool.query(
+        `SELECT o.id, o.branch_id, o.table_id, o.order_number, o.order_type,
+                o.status, o.currency, o.subtotal, o.tax_amount, o.service_charge,
+                o.discount_amount, o.total, o.customer_note, o.created_at, o.updated_at,
+                u.id AS customer_id, u.full_name AS customer_full_name
+         FROM orders o
+         JOIN users u ON u.id = o.user_id
+         WHERE o.id = $1 AND o.branch_id = $2
+         LIMIT 1`,
+        [orderId, branch.id]
+    );
+    if (!rows[0]) return null;
+
+    const row = rows[0];
+    const itemsResult = await pool.query(
+        `SELECT id, menu_item_id, kitchen_station_id, item_name, unit_price,
+                quantity, line_total, preparation_status, special_instructions, created_at
+         FROM order_items
+         WHERE order_id = $1
+         ORDER BY created_at, id`,
+        [orderId]
+    );
+    const items = itemsResult.rows;
+
+    if (items.length) {
+        const modifiersResult = await pool.query(
+            `SELECT oim.order_item_id, oim.modifier_id, oim.modifier_name,
+                    oim.additional_price
+             FROM order_item_modifiers oim
+             JOIN order_items oi ON oi.id = oim.order_item_id
+             WHERE oi.order_id = $1
+             ORDER BY oim.order_item_id, oim.id`,
+            [orderId]
+        );
+        const modifiersByItem = new Map();
+        for (const modifier of modifiersResult.rows) {
+            const selected = modifiersByItem.get(modifier.order_item_id) ?? [];
+            selected.push({
+                id: modifier.modifier_id,
+                name: modifier.modifier_name,
+                additional_price: modifier.additional_price
+            });
+            modifiersByItem.set(modifier.order_item_id, selected);
+        }
+        for (const item of items) {
+            item.modifiers = modifiersByItem.get(item.id) ?? [];
+        }
+    }
+
+    return {
+        branch,
+        order: {
+            id: row.id,
+            branch_id: row.branch_id,
+            table_id: row.table_id,
+            order_number: row.order_number,
+            order_type: row.order_type,
+            status: row.status,
+            currency: row.currency,
+            subtotal: row.subtotal,
+            tax_amount: row.tax_amount,
+            service_charge: row.service_charge,
+            discount_amount: row.discount_amount,
+            total: row.total,
+            customer_note: row.customer_note,
+            created_at: row.created_at,
+            updated_at: row.updated_at
+        },
+        customer: {
+            id: row.customer_id,
+            full_name: row.customer_full_name
+        },
+        items
+    };
 }
 
 export async function listMyOrders(firebaseUid, limit, offset) {

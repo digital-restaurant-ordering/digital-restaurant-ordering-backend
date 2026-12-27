@@ -6,7 +6,8 @@ const INVALID_TOKEN_CODES = new Set([
     "auth/id-token-expired",
     "auth/id-token-revoked",
     "auth/invalid-id-token",
-    "auth/tenant-id-mismatch"
+    "auth/tenant-id-mismatch",
+    "auth/user-disabled"
 ]);
 
 export const authenticate = async (req, res, next) => {
