@@ -119,6 +119,86 @@ export async function authorizeBranchDashboard(firebaseUid, branchId, restaurant
     return rows[0] ?? null;
 }
 
+
+export async function getBranchDashboardSummary({
+    firebaseUid,
+    branchId,
+    restaurantId = null
+}) {
+    // Verify Admin or assigned Manager access to this branch.
+    const branch = await authorizeBranchDashboard(
+        firebaseUid,
+        branchId,
+        restaurantId
+    );
+
+    if (!branch) {
+        throw httpError(
+            403,
+            "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch."
+        );
+    }
+
+    // Load branch-specific dashboard metrics.
+    const [statusResult, salesResult, recentResult] = await Promise.all([
+        pool.query(
+            `SELECT o.status, COUNT(*)::int AS count
+             FROM orders o
+             WHERE o.branch_id = $1
+             GROUP BY o.status
+             ORDER BY o.status`,
+            [branch.id]
+        ),
+
+        pool.query(
+            `SELECT p.currency,
+                    COUNT(*)::int AS paid_payment_count,
+                    COALESCE(SUM(p.amount), 0)::text AS gross_paid_revenue
+             FROM payments p
+             JOIN orders o ON o.id = p.order_id
+             WHERE o.branch_id = $1
+               AND p.status = 'paid'
+             GROUP BY p.currency
+             ORDER BY p.currency`,
+            [branch.id]
+        ),
+
+        pool.query(
+            `SELECT o.id, o.branch_id, o.order_number,
+                    o.order_type, o.status, o.currency, o.total,
+                    u.full_name AS customer_name, o.created_at
+             FROM orders o
+             JOIN users u ON u.id = o.user_id
+             WHERE o.branch_id = $1
+             ORDER BY o.created_at DESC, o.id DESC
+             LIMIT 5`,
+            [branch.id]
+        )
+    ]);
+
+    const ordersByStatus = statusResult.rows;
+
+    const totalOrders = ordersByStatus.reduce(
+        (sum, row) => sum + Number(row.count),
+        0
+    );
+
+    return {
+        branch,
+        summary: {
+            period: {
+                scope: "all_time",
+                from: null,
+                to: null
+            },
+            total_orders: totalOrders,
+            orders_by_status: ordersByStatus,
+            sales_by_currency: salesResult.rows,
+            recent_orders: recentResult.rows
+        }
+    };
+}
+
 export async function listBranchOrders({ firebaseUid, branchId, restaurantId = null, status = null, limit = 20, offset = 0 }) {
     const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
     if (!branch) {
@@ -155,50 +235,85 @@ export async function listBranchOrders({ firebaseUid, branchId, restaurantId = n
     };
 }
 
-export async function getBranchDashboardSummary({ firebaseUid, branchId, restaurantId = null }) {
-    const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
-    if (!branch) {
-        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+
+export async function getRestaurantDashboardSummary({ firebaseUid, restaurantId }) {
+    // Only an active restaurant-wide Admin can access this summary.
+    const authorizationResult = await pool.query(
+        `SELECT r.id, r.name
+         FROM restaurant_memberships rm
+         JOIN users u ON u.id = rm.user_id
+         JOIN restaurants r ON r.id = rm.restaurant_id
+         WHERE u.firebase_uid = $1
+           AND r.id = $2
+           AND r.status = 'active'
+           AND rm.status = 'active'
+           AND rm.role = 'admin'
+           AND rm.branch_id IS NULL
+         LIMIT 1`,
+        [firebaseUid, restaurantId]
+    );
+
+    const restaurant = authorizationResult.rows[0];
+
+    if (!restaurant) {
+        throw httpError(
+            403,
+            "An active restaurant-wide Admin membership is required for this restaurant."
+        );
     }
 
+    // Aggregate orders across every branch belonging to this restaurant.
     const [statusResult, salesResult, recentResult] = await Promise.all([
         pool.query(
             `SELECT o.status, COUNT(*)::int AS count
              FROM orders o
-             WHERE o.branch_id = $1
+             JOIN branches b ON b.id = o.branch_id
+             WHERE b.restaurant_id = $1
+               AND b.status = 'active'
              GROUP BY o.status
              ORDER BY o.status`,
-            [branch.id]
+            [restaurant.id]
         ),
+
         pool.query(
             `SELECT p.currency,
                     COUNT(*)::int AS paid_payment_count,
                     COALESCE(SUM(p.amount), 0)::text AS gross_paid_revenue
              FROM payments p
              JOIN orders o ON o.id = p.order_id
-             WHERE o.branch_id = $1
+             JOIN branches b ON b.id = o.branch_id
+             WHERE b.restaurant_id = $1
+               AND b.status = 'active'
                AND p.status = 'paid'
              GROUP BY p.currency
              ORDER BY p.currency`,
-            [branch.id]
+            [restaurant.id]
         ),
+
         pool.query(
-            `SELECT o.id, o.branch_id, o.order_number, o.order_type, o.status,
-                    o.currency, o.total, u.full_name AS customer_name, o.created_at
+            `SELECT o.id, o.branch_id, b.name AS branch_name,
+                    o.order_number, o.order_type, o.status,
+                    o.currency, o.total,
+                    u.full_name AS customer_name, o.created_at
              FROM orders o
+             JOIN branches b ON b.id = o.branch_id
              JOIN users u ON u.id = o.user_id
-             WHERE o.branch_id = $1
+             WHERE b.restaurant_id = $1
+               AND b.status = 'active'
              ORDER BY o.created_at DESC, o.id DESC
              LIMIT 5`,
-            [branch.id]
+            [restaurant.id]
         )
     ]);
 
     const ordersByStatus = statusResult.rows;
-    const totalOrders = ordersByStatus.reduce((sum, row) => sum + Number(row.count), 0);
+    const totalOrders = ordersByStatus.reduce(
+        (sum, row) => sum + Number(row.count),
+        0
+    );
 
     return {
-        branch,
+        restaurant,
         summary: {
             period: { scope: "all_time", from: null, to: null },
             total_orders: totalOrders,
@@ -208,6 +323,7 @@ export async function getBranchDashboardSummary({ firebaseUid, branchId, restaur
         }
     };
 }
+
 
 export async function getBranchOrderDetails({ firebaseUid, branchId, orderId, restaurantId = null }) {
     const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);

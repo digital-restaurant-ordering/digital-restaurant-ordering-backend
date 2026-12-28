@@ -56,6 +56,7 @@ export const getMyProfile = async (req, res) => {
 export const getMyMemberships = async (req, res) => {
     try {
         const user = await getUserByFirebaseUid(req.user.uid);
+
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -64,15 +65,21 @@ export const getMyMemberships = async (req, res) => {
         }
 
         const memberships = await getActiveMembershipsByUserId(user.id);
-        return res.status(200).json({ success: true, memberships });
+
+        return res.status(200).json({
+            success: true,
+            memberships
+        });
     } catch (error) {
-        console.error("Get user memberships error:", error.message);
+        console.error("Get user memberships error:", error);
+
         return res.status(500).json({
             success: false,
             message: "Could not retrieve user memberships."
         });
     }
 };
+
 
 // PATCH /api/v1/users/me
 export const updateMyProfile = async (req, res) => {

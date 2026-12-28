@@ -1,4 +1,13 @@
-import { createOrder, getBranchDashboardSummary, getBranchOrderDetails, getMyOrder, listBranchOrders, listMyOrders, transitionOrder } from "./order.service.js";
+import {
+    createOrder,
+    getBranchDashboardSummary,
+    getBranchOrderDetails,
+    getMyOrder,
+    getRestaurantDashboardSummary,
+    listBranchOrders,
+    listMyOrders,
+    transitionOrder
+} from "./order.service.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "canceled"]);
@@ -52,25 +61,23 @@ export async function getBranchOrders(req, res, next) {
     }
 }
 
-export async function getBranchSummary(req, res, next) {
-    const { branchId } = req.params;
-    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
 
-    const rawRestaurantId = req.query.restaurant_id;
-    const restaurantId = rawRestaurantId === undefined ? null : rawRestaurantId;
-    if (restaurantId !== null && !UUID.test(restaurantId)) {
-        return fail(res, 400, "restaurant_id must be a valid UUID.");
+export async function getRestaurantSummary(req, res, next) {
+    const { restaurantId } = req.params;
+
+    if (!UUID.test(restaurantId ?? "")) {
+        return fail(res, 400, "A valid restaurantId is required.");
     }
 
     try {
-        const result = await getBranchDashboardSummary({
+        const result = await getRestaurantDashboardSummary({
             firebaseUid: req.user.uid,
-            branchId,
             restaurantId
         });
+
         return res.json({
             success: true,
-            branch: result.branch,
+            restaurant: result.restaurant,
             summary: result.summary
         });
     } catch (error) {
@@ -105,6 +112,37 @@ export async function getBranchOrderById(req, res, next) {
                 items: result.items
             })
             : fail(res, 404, "Order not found.");
+    } catch (error) {
+        return next(error);
+    }
+}
+
+export async function getBranchSummary(req, res, next) {
+    const { branchId } = req.params;
+
+    if (!UUID.test(branchId ?? "")) {
+        return fail(res, 400, "A valid branchId is required.");
+    }
+
+    const rawRestaurantId = req.query.restaurant_id;
+    const restaurantId = rawRestaurantId === undefined ? null : rawRestaurantId;
+
+    if (restaurantId !== null && !UUID.test(restaurantId)) {
+        return fail(res, 400, "restaurant_id must be a valid UUID.");
+    }
+
+    try {
+        const result = await getBranchDashboardSummary({
+            firebaseUid: req.user.uid,
+            branchId,
+            restaurantId
+        });
+
+        return res.json({
+            success: true,
+            branch: result.branch,
+            summary: result.summary
+        });
     } catch (error) {
         return next(error);
     }
