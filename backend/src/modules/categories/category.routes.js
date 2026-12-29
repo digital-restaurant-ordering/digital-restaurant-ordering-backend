@@ -9,7 +9,7 @@ import {
 
 const router = Router();
 
-router.get("/", authenticate, authorize("admin", "manager"), getCategories);
+router.get("/", getCategories);
 router.post("/", authenticate, authorize("admin"), postCategory);
 router.patch("/:id", authenticate, patchCategory);
 

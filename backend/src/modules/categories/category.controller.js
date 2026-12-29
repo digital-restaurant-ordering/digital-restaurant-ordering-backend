@@ -7,7 +7,10 @@ export async function getCategories(req, res, next) {
     const restaurantId = req.query.restaurant_id;
     if (!UUID.test(restaurantId ?? "")) return fail(res, 400, "A valid restaurant_id is required.");
     try {
-        return res.json({ success: true, categories: await listCategories(restaurantId) });
+        const categories = await listCategories(restaurantId);
+        return categories
+            ? res.json({ success: true, categories })
+            : fail(res, 404, "Restaurant not found.");
     } catch (error) { return next(error); }
 }
 

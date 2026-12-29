@@ -311,3 +311,44 @@ test("creates an order from database prices and commits its item and modifier sn
     assert.equal(statements.at(-2), "COMMIT");
     assert.equal(statements.at(-1), "RELEASE");
 });
+
+
+test("a Socket.IO emit failure does not turn a committed order status update into an API error", async (t) => {
+    const orderId = "018f47c2-7b2a-7cc3-8a9e-123456789abc";
+    const branchId = "018f47c2-7b2a-7cc3-8a9e-123456789abd";
+    const statements = [];
+    const client = {
+        async query(sql, params = []) {
+            const statement = sql.trim();
+            statements.push(statement);
+            if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+                return { rowCount: 1, rows: [{ id: orderId, branch_id: branchId, status: "accepted" }] };
+            }
+            if (statement.includes("FROM restaurant_memberships rm")) {
+                return { rowCount: 1, rows: [{ user_id: "database-cook-id", role: "cook" }] };
+            }
+            if (statement.startsWith("UPDATE orders")) {
+                return { rowCount: 1, rows: [{
+                    id: orderId, branch_id: branchId, order_number: "ORD-1",
+                    status: "preparing", updated_at: "2026-12-29T10:00:00Z"
+                }] };
+            }
+            if (statement.startsWith("INSERT INTO order_history")) return { rowCount: 1, rows: [] };
+            assert.fail(`unexpected SQL: ${statement}`);
+        },
+        release() {}
+    };
+    t.mock.method(pool, "connect", async () => client);
+    const res = response();
+    await patchOrderStatus({
+        params: { id: orderId },
+        body: { status: "preparing" },
+        user: { uid: "firebase-cook" },
+        app: { get() { throw new Error("socket server unavailable"); } }
+    }, res, assert.fail);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.order.status, "preparing");
+    assert.equal(statements.at(-1), "COMMIT");
+});

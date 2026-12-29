@@ -2,13 +2,19 @@ import pool from "../../config/database.js";
 
 export async function listCategories(restaurantId) {
     const { rows } = await pool.query(
-        `SELECT id, restaurant_id, name, description, sort_order, is_active, created_at, updated_at
-         FROM categories
-         WHERE restaurant_id = $1 AND is_active = TRUE
-         ORDER BY sort_order, name`,
+        `SELECT c.id, c.restaurant_id, c.name, c.description, c.sort_order,
+                c.is_active, c.created_at, c.updated_at
+         FROM restaurants r
+         LEFT JOIN categories c
+           ON c.restaurant_id = r.id
+          AND c.is_active = TRUE
+         WHERE r.id = $1
+           AND r.status = 'active'
+         ORDER BY c.sort_order, c.name`,
         [restaurantId]
     );
-    return rows;
+    if (rows.length === 0) return null;
+    return rows.filter((category) => category.id !== null);
 }
 
 export async function createCategory({ firebaseUid, restaurantId, name, description, sortOrder = 0 }) {

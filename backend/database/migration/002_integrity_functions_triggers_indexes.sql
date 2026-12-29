@@ -4,7 +4,9 @@
 --
 -- Design notes:
 -- 1. Constraints below enforce basic data integrity without assuming undocumented
---    order/payment status workflows or inventory transaction_type meanings.
+--    order/payment status workflows. Inventory transactions retain the verified
+--    legacy stock_in/stock_out/adjustment/waste vocabulary until migration 003
+--    replaces it with directional movement types.
 -- 2. Unique keys reflect natural identifiers/relationships in this schema.
 -- 3. updated_at triggers maintain timestamps on tables that contain updated_at.
 -- 4. Inventory stock is not automatically changed by inventory_transactions here:
@@ -64,6 +66,12 @@ ALTER TABLE inventory
 ALTER TABLE inventory_transactions
     ADD CONSTRAINT ck_inventory_transactions_quantity_positive
     CHECK (quantity > 0);
+
+-- Legacy movement vocabulary expected by migration 003 before it replaces this
+-- constraint with the explicit directional movement types.
+ALTER TABLE inventory_transactions
+    ADD CONSTRAINT inventory_transactions_transaction_type_check
+    CHECK (transaction_type IN ('stock_in', 'stock_out', 'adjustment', 'waste'));
 
 ALTER TABLE menu_item_ingredients
     ADD CONSTRAINT ck_menu_item_ingredients_quantity_positive

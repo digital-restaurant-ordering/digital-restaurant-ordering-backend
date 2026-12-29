@@ -14,6 +14,17 @@ const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "
 const ALL_ORDER_STATUSES = new Set(["placed", "accepted", "preparing", "ready", "completed", "canceled", "refunded"]);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
+function emitSafely(req, room, event, payload) {
+    try {
+        const io = req.app?.get("io");
+        if (io) io.to(room).emit(event, payload);
+    } catch (error) {
+        // The database transaction is already committed; realtime delivery must
+        // never turn a successful order write into an apparent API failure.
+        console.error(`Socket.IO ${event} emit failed for ${room}:`, error?.message ?? error);
+    }
+}
+
 export async function getBranchOrders(req, res, next) {
     const { branchId } = req.params;
     if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
@@ -173,21 +184,15 @@ export async function patchOrderStatus(req, res, next) {
     }
     try {
         const order = await transitionOrder({ orderId: id, firebaseUid: req.user.uid, nextStatus: status, note: note?.trim() ?? null });
-        const io = req.app.get("io");
-        io.to(`order:${order.id}`).emit("order:status_updated", {
+        const statusPayload = {
             order_id: order.id,
             branch_id: order.branch_id,
             order_number: order.order_number,
             status: order.status,
             updated_at: order.updated_at
-        });
-        io.to(`branch:${order.branch_id}`).emit("order:status_updated", {
-            order_id: order.id,
-            branch_id: order.branch_id,
-            order_number: order.order_number,
-            status: order.status,
-            updated_at: order.updated_at
-        });
+        };
+        emitSafely(req, `order:${order.id}`, "order:status_updated", statusPayload);
+        emitSafely(req, `branch:${order.branch_id}`, "order:status_updated", statusPayload);
         return res.json({ success: true, order });
     } catch (error) {
         return next(error);
@@ -261,8 +266,7 @@ export async function postOrder(req, res, next) {
         const order = await createOrder({ firebaseUid: req.user.uid, branchId, orderType,
             tableId, deliveryAddress: deliveryAddress?.trim() ?? null,
             customerNote: customerNote?.trim() ?? null, items });
-        const io = req.app.get("io");
-        io.to(`branch:${order.branch_id}`).emit("order:new", { order });
+        emitSafely(req, `branch:${order.branch_id}`, "order:new", { order });
         return res.status(201).json({ success: true, order });
     } catch (error) {
         return next(error);

@@ -251,12 +251,15 @@ DECLARE
     inventory_branch uuid;
     inventory_ingredient uuid;
     item_menu_id uuid;
+    order_status varchar(20);
+    item_preparation_status varchar(20);
     recipe_found boolean;
 BEGIN
     SELECT b.branch_id INTO batch_branch
       FROM public.inventory_consumption_batches b
      WHERE b.id = NEW.batch_id;
-    SELECT o.branch_id, oi.menu_item_id INTO order_branch, item_menu_id
+    SELECT o.branch_id, oi.menu_item_id, o.status, oi.preparation_status
+      INTO order_branch, item_menu_id, order_status, item_preparation_status
       FROM public.order_items oi
       JOIN public.orders o ON o.id = oi.order_id
      WHERE oi.id = NEW.order_item_id
@@ -281,12 +284,20 @@ BEGIN
     IF item_menu_id IS NULL THEN
         RAISE EXCEPTION 'Consumption validation failed: order item has no menu_item_id, so recipe membership cannot be verified.';
     END IF;
+    IF order_status IS DISTINCT FROM 'preparing'
+       OR item_preparation_status IS DISTINCT FROM 'preparing' THEN
+        RAISE EXCEPTION 'Ingredient consumption is allowed only after the order and order item have started preparation.';
+    END IF;
 
     SELECT true INTO recipe_found
       FROM public.menu_item_ingredients mii
+      JOIN public.menu_items mi ON mi.id = mii.menu_item_id
+      JOIN public.categories cat ON cat.id = mi.category_id
+      JOIN public.ingredients ing ON ing.id = mii.ingredient_id
      WHERE mii.menu_item_id = item_menu_id
        AND mii.ingredient_id = NEW.ingredient_id
-     FOR SHARE;
+       AND cat.restaurant_id = ing.restaurant_id
+     FOR SHARE OF mii, mi, cat, ing;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Consumption validation failed: ingredient is not associated with this order item menu item in menu_item_ingredients.';
     END IF;
@@ -604,8 +615,21 @@ BEGIN
     IF p_events IS NULL OR jsonb_typeof(p_events) <> 'array' OR jsonb_array_length(p_events) = 0 THEN
         RAISE EXCEPTION 'Consumption batch must contain at least one event.';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM public.branches WHERE id = p_branch_id) THEN
-        RAISE EXCEPTION 'Consumption batch branch does not exist.';
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.branches b
+          JOIN public.restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
+          JOIN public.restaurant_memberships rm
+            ON rm.restaurant_id = b.restaurant_id
+           AND rm.user_id = p_recorded_by
+           AND rm.status = 'active'
+           AND (
+                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role IN ('manager', 'cook') AND rm.branch_id = b.id)
+           )
+         WHERE b.id = p_branch_id AND b.status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'Consumption requires an active Admin, branch Manager, or branch Cook membership.';
     END IF;
 
     IF EXISTS (
@@ -768,6 +792,24 @@ BEGIN
     IF p_transaction_type NOT IN ('stock_in', 'stock_out', 'adjustment_in', 'adjustment_out', 'branch_spoilage') THEN
         RAISE EXCEPTION 'Movement type must be stock_in, stock_out, adjustment_in, adjustment_out, or branch_spoilage.';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.inventory i
+          JOIN public.branches b ON b.id = i.branch_id AND b.status = 'active'
+          JOIN public.restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
+          JOIN public.restaurant_memberships rm
+            ON rm.restaurant_id = b.restaurant_id
+           AND rm.user_id = p_recorded_by
+           AND rm.status = 'active'
+           AND (
+                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role = 'manager' AND rm.branch_id = b.id)
+           )
+         WHERE i.id = p_inventory_id
+    ) THEN
+        RAISE EXCEPTION 'Stock movements require an active restaurant-wide Admin or branch Manager membership.';
+    END IF;
+
     increases_stock := p_transaction_type IN ('stock_in', 'adjustment_in');
     movement_fingerprint := jsonb_build_object(
         'inventory_id', p_inventory_id, 'transaction_type', p_transaction_type,
@@ -866,6 +908,23 @@ BEGIN
     IF original_tx.correction_of_transaction_id IS NOT NULL
        OR original_tx.transaction_type IN ('correction_in', 'correction_out') THEN
         RAISE EXCEPTION 'A correction must reference an original movement, not another correction.';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.inventory i
+          JOIN public.branches b ON b.id = i.branch_id AND b.status = 'active'
+          JOIN public.restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
+          JOIN public.restaurant_memberships rm
+            ON rm.restaurant_id = b.restaurant_id
+           AND rm.user_id = p_recorded_by
+           AND rm.status = 'active'
+           AND (
+                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role = 'manager' AND rm.branch_id = b.id)
+           )
+         WHERE i.id = original_tx.inventory_id
+    ) THEN
+        RAISE EXCEPTION 'Corrections require an active restaurant-wide Admin or branch Manager membership.';
     END IF;
 
     correction_type := CASE WHEN original_tx.transaction_type IN (

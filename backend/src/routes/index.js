@@ -5,6 +5,7 @@ import categoryRoutes from "../modules/categories/category.routes.js";
 import menuRoutes from "../modules/menu/menu.routes.js";
 import restaurantRoutes from "../modules/restaurants/restaurant.routes.js";
 import orderRoutes from "../modules/orders/order.routes.js";
+import inventoryRoutes from "../modules/inventory/inventory.routes.js";
 
 const router = Router();
 
@@ -13,5 +14,6 @@ router.use("/categories", categoryRoutes);
 router.use("/menu", menuRoutes);
 router.use("/restaurants", restaurantRoutes);
 router.use("/orders", orderRoutes);
+router.use("/inventory", inventoryRoutes);
 
 export default router;
