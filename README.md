@@ -697,6 +697,34 @@ Responsible for:
 - Retrieving restaurant branches.
 - Updating branch information.
 - Managing branch availability.
+- Storing each branch's ABA QR image URL and account name.
+
+Authenticated endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/tables/qr/:token` | Resolve an active table QR token to its restaurant, branch, table, and dine-in order context |
+| GET | `/restaurants/:restaurantId/branches` | List branches available to the Admin or assigned Manager |
+| POST | `/restaurants/:restaurantId/branches` | Create a branch (restaurant-wide Admin only) |
+| PATCH | `/branches/:id` | Update branch details and ABA information |
+| DELETE | `/branches/:id` | Deactivate a branch |
+| GET | `/branches/:branchId/tables` | List branch tables |
+| POST | `/branches/:branchId/tables` | Create a table in a branch |
+| PATCH | `/tables/:id` | Update a table |
+| DELETE | `/tables/:id` | Deactivate a table |
+| POST | `/branches/:branchId/menu-items` | Assign an existing restaurant menu item to a branch |
+| PATCH | `/branches/:branchId/menu-items/:menuItemId` | Update branch price, currency, or availability |
+
+Staff endpoints are restricted to an active restaurant-wide Admin. Staff email must already match a synchronized user profile.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/restaurants/:restaurantId/staff` | List restaurant staff memberships |
+| POST | `/restaurants/:restaurantId/staff` | Add a staff membership by email, role, and branch |
+| PATCH | `/restaurants/:restaurantId/staff/:membershipId` | Change role, branch, or active status |
+| DELETE | `/restaurants/:restaurantId/staff/:membershipId` | Deactivate a membership |
+
+Admin membership changes are serialized per restaurant and rejected if they would leave the restaurant without an active restaurant-wide Admin.
 
 ## 8.4 Categories Module
 
@@ -716,6 +744,8 @@ Responsible for:
 - Updating food information.
 - Managing food images.
 - Managing branch-specific prices and availability.
+
+Branch assignments for existing menu items are managed through the Branches Module endpoints above.
 
 ## 8.6 Modifiers Module
 
@@ -755,6 +785,8 @@ Responsible for:
 - Saving order item snapshots.
 - Recording order history.
 
+For dine-in orders, `POST /orders` accepts `table_qr_token`. The API resolves the active table and its branch inside the order transaction; clients may omit `branch_id` when they provide a QR token. Existing `table_id` requests remain supported.
+
 Supported order types:
 
 - `dine_in`
@@ -780,6 +812,19 @@ Responsible for:
 - Updating payment status.
 - Recording transaction references.
 - Supporting refund records and payment history.
+
+Authenticated payment endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/payments/orders/:orderId` | Record an ABA QR or cash payment attempt; repeated requests reuse the current attempt |
+| GET | `/payments/branch/:branchId/orders` | List branch orders for Admin, assigned Manager, or Cashier |
+| GET | `/payments/branch/:branchId/pending-orders` | List orders awaiting payment for the cashier screen |
+| POST | `/payments/:paymentId/confirm` | Verify payment and accept the order atomically |
+| POST | `/payments/:paymentId/reject` | Reject a pending payment with a reason |
+| POST | `/payments/:paymentId/refund` | Record a full refund with a reason (Admin or assigned Manager) |
+
+Payment confirmation requires `verification_method: "merchant_app"` for ABA QR and `"cash_received"` for cash. ABA QR confirmation must be based on the branch account or merchant app; customer screenshots are not accepted as verification. Confirming the same payment again is idempotent. Unpaid orders do not emit branch `order:new` events and cannot transition to `accepted`.
 
 Supported methods:
 
@@ -1062,6 +1107,10 @@ The initial migration is:
 It creates the application's 19 core tables, indexes, foreign keys, and constraints.
 
 Future schema changes should be introduced through new migrations rather than modifying an already-applied migration without a controlled migration process.
+
+Apply `004_phase1_branch_setup.sql` after migrations 001-003 to add the ABA QR image URL and account name fields to branches.
+
+Apply `005_payments_and_refunds.sql` after migration 004 to add payment verification and refund audit fields.
 
 ## 11.2 Seed Data
 

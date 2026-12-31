@@ -37,6 +37,18 @@ test("rejects an invalid order before opening a database connection", async (t) 
     assert.equal(connect.mock.callCount(), 0);
 });
 
+test("validates table QR token order type and rejects mixed table identifiers", async (t) => {
+    const connect = t.mock.method(pool, "connect", async () => assert.fail("unexpected database connection"));
+    const validToken = "018f47c2-7b2a-7cc3-8a9e-123456789abe";
+    const badType = response();
+    await postOrder({ body: { order_type: "pickup", table_qr_token: validToken, branch_id: branchId, items: [{ menu_item_id: menuItemId, quantity: 1 }] }, user: { uid: "customer" } }, badType, assert.fail);
+    assert.equal(badType.statusCode, 400);
+    const mixed = response();
+    await postOrder({ body: { order_type: "dine_in", table_qr_token: validToken, table_id: validToken, items: [{ menu_item_id: menuItemId, quantity: 1 }] }, user: { uid: "customer" } }, mixed, assert.fail);
+    assert.equal(mixed.statusCode, 400);
+    assert.equal(connect.mock.callCount(), 0);
+});
+
 test("lists only the authenticated customer's orders with bounded pagination", async (t) => {
     const orders = [{ id: "order-id", order_number: "ORD-1", total: "10.50" }];
     const query = t.mock.method(pool, "query", async (sql, params) => {
@@ -106,7 +118,7 @@ test("lets an authorized cook advance an order and records history atomically", 
             const statement = sql.trim();
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT") return { rowCount: 0, rows: [] };
-            if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+            if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                 assert.deepEqual(params, [orderId]);
                 return { rowCount: 1, rows: [{ id: orderId, branch_id: branchId, status: "accepted" }] };
             }
@@ -166,9 +178,10 @@ test("status authorization requires active exact-branch operational membership a
                 async query(sql) {
                     const statement = sql.trim();
                     if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
-                    if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+                    if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                         return { rowCount: 1, rows: [{ id: orderId, branch_id: orderBranch, status: scenario.next === "preparing" ? "accepted" : "placed" }] };
                     }
+                    if (statement.startsWith("SELECT 1 FROM payments WHERE order_id")) return { rowCount: 1, rows: [{ "?column?": 1 }] };
                     if (statement.includes("FROM restaurant_memberships rm")) {
                         assert.match(statement, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
                         assert.match(statement, /rm\.role IN \('manager', 'cook', 'server', 'cashier'\) AND rm\.branch_id = b\.id/);
@@ -197,13 +210,94 @@ test("status authorization requires active exact-branch operational membership a
     }
 });
 
+test("does not accept an order before any payment is confirmed", async (t) => {
+    const statements = [];
+    const client = {
+        async query(sql) {
+            const statement = sql.trim(); statements.push(statement);
+            if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
+                return { rowCount: 1, rows: [{ id: "018f47c2-7b2a-7cc3-8a9e-123456789abc", branch_id: branchId, status: "placed" }] };
+            }
+            if (statement.startsWith("SELECT 1 FROM payments WHERE order_id")) return { rowCount: 0, rows: [] };
+            assert.fail(`Unexpected SQL: ${statement}`);
+        },
+        release() { statements.push("RELEASE"); }
+    };
+    t.mock.method(pool, "connect", async () => client);
+    let forwarded;
+    await patchOrderStatus({ params: { id: "018f47c2-7b2a-7cc3-8a9e-123456789abc" },
+        body: { status: "accepted" }, user: { uid: "firebase-cashier" }, app: socketApp }, response(),
+    (error) => { forwarded = error; });
+    assert.equal(forwarded.status, 409);
+    assert.match(forwarded.message, /payment has been confirmed/);
+    assert.equal(statements.at(-2), "ROLLBACK");
+});
+
+test("allows the customer who placed an unaccepted order to cancel it", async (t) => {
+    const orderId = "018f47c2-7b2a-7cc3-8a9e-123456789abc";
+    const customerId = "customer-db-id";
+    const statements = [];
+    const client = {
+        async query(sql, params = []) {
+            const statement = sql.trim();
+            statements.push(statement);
+            if (statement === "BEGIN" || statement === "COMMIT") return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
+                return { rowCount: 1, rows: [{ id: orderId, branch_id: branchId, user_id: customerId, status: "placed" }] };
+            }
+            if (statement.includes("FROM users u")) {
+                assert.deepEqual(params, ["firebase-customer", customerId]);
+                return { rowCount: 1, rows: [{ user_id: customerId }] };
+            }
+            if (statement.startsWith("UPDATE orders")) return { rowCount: 1, rows: [{ id: orderId, status: "canceled" }] };
+            if (statement.startsWith("INSERT INTO order_history")) {
+                assert.deepEqual(params, [orderId, customerId, "canceled", null]);
+                return { rowCount: 1, rows: [] };
+            }
+            assert.fail(`Unexpected SQL: ${statement}`);
+        },
+        release() {}
+    };
+    t.mock.method(pool, "connect", async () => client);
+    const res = response();
+    await patchOrderStatus({ params: { id: orderId }, body: { status: "canceled" }, user: { uid: "firebase-customer" }, app: socketApp }, res, assert.fail);
+    assert.equal(res.body.order.status, "canceled");
+    assert.equal(statements.at(-1), "COMMIT");
+});
+
+test("does not allow branch servers or cooks to cancel orders", async (t) => {
+    for (const role of ["server", "cook"]) {
+        await t.test(role, async (st) => {
+            const client = {
+                async query(sql) {
+                    const statement = sql.trim();
+                    if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
+                    if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
+                        return { rowCount: 1, rows: [{ id: "018f47c2-7b2a-7cc3-8a9e-123456789abc", branch_id: branchId, user_id: "customer-db-id", status: "accepted" }] };
+                    }
+                    if (statement.includes("FROM restaurant_memberships rm")) {
+                        return { rowCount: 1, rows: [{ user_id: `${role}-db-id`, role }] };
+                    }
+                    assert.fail(`Unexpected SQL: ${statement}`);
+                },
+                release() {}
+            };
+            st.mock.method(pool, "connect", async () => client);
+            let forwarded;
+            await patchOrderStatus({ params: { id: "018f47c2-7b2a-7cc3-8a9e-123456789abc" }, body: { status: "canceled" }, user: { uid: `firebase-${role}` }, app: socketApp }, response(), (error) => { forwarded = error; });
+            assert.equal(forwarded.status, 403);
+        });
+    }
+});
+
 test("rejects invalid order transitions and rolls back", async (t) => {
     const statements = [];
     const client = {
         async query(sql) {
             const statement = sql.trim();
             statements.push(statement);
-            if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+            if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                 return { rowCount: 1, rows: [{ id: "order-id", branch_id: "branch-id", status: "placed" }] };
             }
             return { rowCount: 0, rows: [] };
@@ -243,6 +337,31 @@ test("rolls back when the authenticated customer has not synchronized a profile"
     assert.equal(forwarded.status, 404);
     assert.equal(statements[0], "BEGIN");
     assert.equal(statements[2], "ROLLBACK");
+    assert.equal(statements.at(-1), "RELEASE");
+});
+
+test("rolls back a dine-in order when its table QR token is invalid or inactive", async (t) => {
+    const statements = [];
+    const client = {
+        async query(sql) {
+            const statement = sql.trim();
+            statements.push(statement);
+            if (statement === "BEGIN" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT id FROM users")) return { rowCount: 1, rows: [{ id: "database-user-id" }] };
+            if (statement.includes("FROM restaurant_tables t")) return { rowCount: 0, rows: [] };
+            assert.fail(`Unexpected SQL: ${statement}`);
+        },
+        release() { statements.push("RELEASE"); }
+    };
+    t.mock.method(pool, "connect", async () => client);
+    const { createOrder } = await import("../../src/modules/orders/order.service.js");
+    await assert.rejects(
+        createOrder({ firebaseUid: "firebase-customer", branchId: null, tableId: null,
+            tableQrToken: "018f47c2-7b2a-7cc3-8a9e-123456789abe", orderType: "dine_in",
+            deliveryAddress: null, customerNote: null, items: [{ menu_item_id: menuItemId, quantity: 1 }] }),
+        (error) => error.status === 400 && /invalid or inactive/.test(error.message)
+    );
+    assert.equal(statements.at(-2), "ROLLBACK");
     assert.equal(statements.at(-1), "RELEASE");
 });
 
@@ -322,7 +441,7 @@ test("a Socket.IO emit failure does not turn a committed order status update int
             const statement = sql.trim();
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
-            if (statement.startsWith("SELECT id, branch_id, status FROM orders")) {
+            if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                 return { rowCount: 1, rows: [{ id: orderId, branch_id: branchId, status: "accepted" }] };
             }
             if (statement.includes("FROM restaurant_memberships rm")) {

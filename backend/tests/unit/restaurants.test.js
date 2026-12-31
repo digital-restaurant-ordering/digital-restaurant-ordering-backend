@@ -53,11 +53,11 @@ test("returns 404 for a missing or inactive restaurant", async (t) => {
 });
 
 test("public branch endpoint returns active branches with only public fields", async (t) => {
-    const branches = [{ id: branchId, restaurant_id: restaurantId, name: "Central", address: "1 Main St" }];
+    const branches = [{ id: branchId, restaurant_id: restaurantId, name: "Central", address: "1 Main St", aba_qr_image_url: "https://example.test/aba.png", aba_account_name: "Cafe Central" }];
     const query = t.mock.method(pool, "query", async (sql, params) => {
         assert.match(sql, /r\.status = 'active'/);
         assert.match(sql, /b\.status = 'active'/);
-        assert.match(sql, /SELECT b\.id, b\.restaurant_id, b\.name, b\.address/);
+        assert.match(sql, /SELECT b\.id, b\.restaurant_id, b\.name, b\.address,\s+b\.aba_qr_image_url, b\.aba_account_name/);
         assert.deepEqual(params, [restaurantId]);
         return { rows: branches };
     });
@@ -222,6 +222,23 @@ test("updates a restaurant for an authorized restaurant-wide Admin", async (t) =
         user: { uid: "firebase-admin" }
     }, res, assert.fail);
     assert.deepEqual(res.body, { success: true, restaurant: updated });
+});
+
+test("prevents a restaurant Admin from lifting a suspension", async (t) => {
+    const query = t.mock.method(pool, "query", async (sql) => {
+        if (sql.startsWith("UPDATE")) {
+            assert.match(sql, /NOT \(r\.status = 'suspended' AND \$5 = 'active'\)/);
+            return { rows: [] };
+        }
+        return { rowCount: 1, rows: [{}] };
+    });
+    let forwarded;
+    await controller.patchRestaurant({
+        params: { id: restaurantId }, body: { status: "active" },
+        user: { uid: "firebase-admin" }
+    }, response(), (error) => { forwarded = error; });
+    assert.equal(forwarded.status, 403);
+    assert.equal(query.mock.callCount(), 2);
 });
 
 test("passes database constraint errors to the shared error handler", async (t) => {

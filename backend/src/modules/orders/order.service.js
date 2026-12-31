@@ -29,7 +29,7 @@ const STATUS_ROLES = {
     preparing: new Set(["admin", "manager", "cook"]),
     ready: new Set(["admin", "manager", "cook"]),
     completed: new Set(["admin", "manager", "cashier", "server"]),
-    canceled: new Set(["admin", "manager", "cashier", "server", "cook"])
+    canceled: new Set(["admin", "manager", "cashier"])
 };
 
 export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }) {
@@ -41,14 +41,34 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
         transactionStarted = true;
 
         const orderResult = await client.query(
-            "SELECT id, branch_id, status FROM orders WHERE id = $1 FOR UPDATE", [orderId]);
+            "SELECT id, branch_id, user_id, status FROM orders WHERE id = $1 FOR UPDATE", [orderId]);
         if (!orderResult.rowCount) throw httpError(404, "Order not found.");
         const order = orderResult.rows[0];
         if (!NEXT_STATUSES[order.status]?.has(nextStatus)) {
             throw httpError(409, `Order cannot move from ${order.status} to ${nextStatus}.`);
         }
+        if (nextStatus === "accepted") {
+            const paymentResult = await client.query(
+                "SELECT 1 FROM payments WHERE order_id = $1 AND status = 'paid' LIMIT 1",
+                [orderId]);
+            if (!paymentResult.rowCount) {
+                throw httpError(409, "An order can be accepted only after a payment has been confirmed.");
+            }
+        }
 
-        const membershipResult = await client.query(
+        let membership;
+        if (nextStatus === "canceled" && order.status === "placed") {
+            const ownerResult = await client.query(
+                `SELECT u.id AS user_id
+                 FROM users u
+                 WHERE u.firebase_uid = $1 AND u.id = $2
+                 FOR SHARE`,
+                [firebaseUid, order.user_id]
+            );
+            if (ownerResult.rows[0]) membership = { user_id: ownerResult.rows[0].user_id, role: "customer" };
+        }
+
+        const membershipResult = membership ? { rows: [] } : await client.query(
             `SELECT u.id AS user_id, rm.role
              FROM restaurant_memberships rm
              JOIN users u ON u.id = rm.user_id
@@ -65,7 +85,7 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
              FOR SHARE OF rm`,
             [firebaseUid, order.branch_id]
         );
-        const membership = membershipResult.rows.find(({ role }) => STATUS_ROLES[nextStatus]?.has(role));
+        membership ??= membershipResult.rows.find(({ role }) => STATUS_ROLES[nextStatus]?.has(role));
         if (!membership) throw httpError(403, "Active staff membership with permission to change this order is required.");
 
         const updateResult = await client.query(
@@ -233,6 +253,50 @@ export async function listBranchOrders({ firebaseUid, branchId, restaurantId = n
         orders: ordersResult.rows,
         total: countResult.rows[0]?.total ?? 0
     };
+}
+
+// Kitchen users need a live, branch-scoped view of orders that are currently
+// actionable. Keep this authorization separate from the manager dashboard.
+export async function listKitchenOrders({ firebaseUid, branchId, limit = 100, offset = 0 }) {
+    const { rows: branchRows } = await pool.query(
+        `SELECT b.id, b.restaurant_id, b.name
+         FROM restaurant_memberships rm
+         JOIN users u ON u.id = rm.user_id
+         JOIN branches b ON b.restaurant_id = rm.restaurant_id
+         JOIN restaurants r ON r.id = b.restaurant_id
+         WHERE u.firebase_uid = $1 AND b.id = $2
+           AND b.status = 'active' AND r.status = 'active'
+           AND rm.status = 'active'
+           AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role IN ('manager', 'cook') AND rm.branch_id = b.id))
+         LIMIT 1`,
+        [firebaseUid, branchId]
+    );
+    const branch = branchRows[0];
+    if (!branch) throw httpError(403, "Active cook, branch manager, or restaurant Admin access is required for this branch.");
+
+    const { rows } = await pool.query(
+        `SELECT o.id, o.branch_id, o.order_number, o.order_type, o.status,
+                o.customer_note, o.created_at, o.updated_at,
+                t.table_number,
+                GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - o.created_at))))::int AS waiting_seconds,
+                COALESCE(json_agg(json_build_object(
+                    'id', oi.id, 'menu_item_id', oi.menu_item_id,
+                    'item_name', oi.item_name, 'quantity', oi.quantity,
+                    'preparation_status', oi.preparation_status,
+                    'special_instructions', oi.special_instructions,
+                    'kitchen_station_id', oi.kitchen_station_id
+                ) ORDER BY oi.created_at, oi.id) FILTER (WHERE oi.id IS NOT NULL), '[]'::json) AS items
+         FROM orders o
+         LEFT JOIN restaurant_tables t ON t.id = o.table_id
+         LEFT JOIN order_items oi ON oi.order_id = o.id
+         WHERE o.branch_id = $1 AND o.status IN ('accepted', 'preparing', 'ready')
+         GROUP BY o.id, t.table_number
+         ORDER BY o.created_at ASC, o.id ASC
+         LIMIT $2 OFFSET $3`,
+        [branch.id, limit, offset]
+    );
+    return { branch, orders: rows };
 }
 
 
@@ -469,7 +533,7 @@ export async function getMyOrder(firebaseUid, orderId) {
     return { ...order, items };
 }
 
-export async function createOrder({ firebaseUid, branchId, orderType, tableId,
+export async function createOrder({ firebaseUid, branchId, orderType, tableId, tableQrToken = null,
     deliveryAddress, customerNote, items }) {
     const client = await pool.connect();
     let transactionStarted = false;
@@ -483,17 +547,37 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId,
         if (!userResult.rowCount) throw httpError(404, "User profile not found. Synchronize your profile before ordering.");
         const userId = userResult.rows[0].id;
 
+        let effectiveBranchId = branchId;
+        let effectiveTableId = tableId;
+        if (tableQrToken) {
+            const tableResult = await client.query(
+                `SELECT t.id, t.branch_id
+                 FROM restaurant_tables t
+                 JOIN branches b ON b.id = t.branch_id AND b.status = 'active'
+                 JOIN restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
+                 WHERE t.qr_code_token = $1 AND t.status <> 'inactive'
+                 FOR SHARE OF t, b, r`,
+                [tableQrToken]);
+            if (!tableResult.rowCount) throw httpError(400, "Table QR code is invalid or inactive.");
+            const qrTable = tableResult.rows[0];
+            if (effectiveBranchId && effectiveBranchId !== qrTable.branch_id) {
+                throw httpError(400, "branch_id does not match the scanned table QR code.");
+            }
+            effectiveBranchId = qrTable.branch_id;
+            effectiveTableId = qrTable.id;
+        }
+
         const branchResult = await client.query(
             `SELECT b.id FROM branches b
              JOIN restaurants r ON r.id = b.restaurant_id
              WHERE b.id = $1 AND b.status = 'active' AND r.status = 'active'
-             FOR SHARE OF b, r`, [branchId]);
+            FOR SHARE OF b, r`, [effectiveBranchId]);
         if (!branchResult.rowCount) throw httpError(404, "Active branch not found.");
 
-        if (tableId) {
+        if (effectiveTableId && !tableQrToken) {
             const tableResult = await client.query(
                 "SELECT id FROM restaurant_tables WHERE id = $1 AND branch_id = $2 AND status <> 'inactive' FOR SHARE",
-                [tableId, branchId]);
+                [effectiveTableId, effectiveBranchId]);
             if (!tableResult.rowCount) throw httpError(400, "Table is unavailable or does not belong to this branch.");
         }
 
@@ -505,7 +589,7 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId,
              JOIN branches b ON b.id = $1 AND b.restaurant_id = c.restaurant_id AND b.status = 'active'
              JOIN branch_menu_items bmi ON bmi.menu_item_id = mi.id AND bmi.branch_id = $1
              WHERE mi.id = ANY($2::uuid[]) AND mi.is_active = TRUE
-             FOR SHARE OF mi, c, bmi`, [branchId, items.map((item) => item.menu_item_id)]);
+             FOR SHARE OF mi, c, bmi`, [effectiveBranchId, items.map((item) => item.menu_item_id)]);
         if (menuResult.rowCount !== items.length || menuResult.rows.some((row) => !row.is_available)) {
             throw httpError(400, "One or more menu items are unavailable at this branch.");
         }
@@ -547,7 +631,7 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId,
                 subtotal, tax_amount, service_charge, discount_amount, total, delivery_address, customer_note)
              VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0, 0, 0, $7, $8)
              RETURNING id, branch_id, order_number, status, order_type, currency`,
-            [branchId, userId, tableId, `ORD-${orderIdNumber}`, orderType, currency, deliveryAddress, customerNote]);
+            [effectiveBranchId, userId, effectiveTableId, `ORD-${orderIdNumber}`, orderType, currency, deliveryAddress, customerNote]);
         const order = orderResult.rows[0];
         let subtotalCents = 0n;
         const createdItems = [];

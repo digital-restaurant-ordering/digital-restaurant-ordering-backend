@@ -26,7 +26,8 @@ export async function getRestaurant(id) {
 
 export async function listPublicBranches(restaurantId) {
     const { rows } = await pool.query(
-        `SELECT b.id, b.restaurant_id, b.name, b.address
+        `SELECT b.id, b.restaurant_id, b.name, b.address,
+                b.aba_qr_image_url, b.aba_account_name
          FROM restaurants r
          LEFT JOIN branches b ON b.restaurant_id = r.id AND b.status = 'active'
          WHERE r.id = $1 AND r.status = 'active'
@@ -91,6 +92,7 @@ export async function updateRestaurant(id, changes, firebaseUid) {
              status = COALESCE($5, r.status),
              updated_at = NOW()
          WHERE r.id = $1
+           AND NOT (r.status = 'suspended' AND $5 = 'active')
            AND EXISTS (
                SELECT 1
                FROM restaurant_memberships rm

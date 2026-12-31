@@ -4,6 +4,7 @@ import {
     getBranchOrderDetails,
     getMyOrder,
     getRestaurantDashboardSummary,
+    listKitchenOrders,
     listBranchOrders,
     listMyOrders,
     transitionOrder
@@ -13,6 +14,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "canceled"]);
 const ALL_ORDER_STATUSES = new Set(["placed", "accepted", "preparing", "ready", "completed", "canceled", "refunded"]);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
+
+export async function getKitchenOrders(req, res, next) {
+    const { branchId } = req.params;
+    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branchId is required.");
+    const limit = req.query.limit === undefined ? 100 : Number(req.query.limit);
+    const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(res, 400, "limit must be an integer between 1 and 100.");
+    if (!Number.isInteger(offset) || offset < 0) return fail(res, 400, "offset must be a non-negative integer.");
+    try {
+        const result = await listKitchenOrders({ firebaseUid: req.user.uid, branchId, limit, offset });
+        return res.json({ success: true, branch: result.branch, orders: result.orders,
+            pagination: { limit, offset } });
+    } catch (error) {
+        return next(error);
+    }
+}
 
 function emitSafely(req, room, event, payload) {
     try {
@@ -223,15 +240,23 @@ export async function postOrder(req, res, next) {
     if (typeof body !== "object" || Array.isArray(body)) {
         return fail(res, 400, "Request body must be a JSON object.");
     }
-    const { branch_id: branchId, order_type: orderType, table_id: tableId = null,
+    const { branch_id: branchId = null, order_type: orderType, table_id: tableId = null,
+        table_qr_token: tableQrToken = null,
         delivery_address: deliveryAddress = null, customer_note: customerNote = null,
         items } = body;
 
-    if (!UUID.test(branchId ?? "")) return fail(res, 400, "A valid branch_id is required.");
     if (!["dine_in", "pickup", "delivery"].includes(orderType)) return fail(res, 400, "order_type must be dine_in, pickup, or delivery.");
-    if (orderType === "dine_in" ? !UUID.test(tableId ?? "") : tableId !== null) {
-        return fail(res, 400, "table_id is required only for dine_in orders.");
+    if (branchId !== null && !UUID.test(branchId)) return fail(res, 400, "branch_id must be a valid UUID.");
+    if (tableQrToken !== null && !UUID.test(tableQrToken)) return fail(res, 400, "table_qr_token must be a valid UUID.");
+    if (tableQrToken !== null && orderType !== "dine_in") return fail(res, 400, "table_qr_token is only valid for dine_in orders.");
+    if (tableQrToken !== null && tableId !== null) return fail(res, 400, "Provide table_qr_token or table_id, not both.");
+    if (orderType === "dine_in") {
+        if (tableQrToken === null && !UUID.test(tableId ?? "")) return fail(res, 400, "A valid table_id or table_qr_token is required for dine_in orders.");
+        if (tableQrToken === null && branchId === null) return fail(res, 400, "branch_id is required when table_id is provided.");
+    } else if (tableId !== null) {
+        return fail(res, 400, "table_id is only valid for dine_in orders.");
     }
+    if (orderType !== "dine_in" && branchId === null) return fail(res, 400, "A valid branch_id is required.");
     if (orderType === "delivery"
         ? typeof deliveryAddress !== "string" || !deliveryAddress.trim()
         : deliveryAddress !== null) {
@@ -264,9 +289,8 @@ export async function postOrder(req, res, next) {
 
     try {
         const order = await createOrder({ firebaseUid: req.user.uid, branchId, orderType,
-            tableId, deliveryAddress: deliveryAddress?.trim() ?? null,
+            tableId, tableQrToken, deliveryAddress: deliveryAddress?.trim() ?? null,
             customerNote: customerNote?.trim() ?? null, items });
-        emitSafely(req, `branch:${order.branch_id}`, "order:new", { order });
         return res.status(201).json({ success: true, order });
     } catch (error) {
         return next(error);
