@@ -34,7 +34,6 @@ test("resolves a live QR token to its restaurant, branch, table, and order conte
         assert.deepEqual(params, [token]);
         return { rows: [{ restaurant_id: "restaurant-id", restaurant_name: "Cafe",
             branch_id: "branch-id", branch_name: "Central", branch_address: "1 Main St",
-            aba_qr_image_url: "/aba/central.png", aba_account_name: "Cafe Central",
             table_id: "table-id", table_number: "A1", capacity: 4 }] };
     });
     const res = response();
@@ -43,7 +42,7 @@ test("resolves a live QR token to its restaurant, branch, table, and order conte
         restaurant_id: "restaurant-id", branch_id: "branch-id", table_id: "table-id", order_type: "dine_in"
     });
     assert.equal(res.body.table.table_number, "A1");
-    assert.equal(res.body.branch.aba_qr_image_url, "/aba/central.png");
+    assert.deepEqual(res.body.branch, { id: "branch-id", name: "Central", address: "1 Main St" });
     assert.equal(query.mock.callCount(), 1);
 });
 

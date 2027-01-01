@@ -1,9 +1,39 @@
 import pool from "../../config/database.js";
+import { auth } from "../../config/firebase-admin.js";
 
 const STAFF_ROLES = new Set(["admin", "manager", "cashier", "server", "cook", "driver"]);
+const VERIFIED_IDENTITY_ERROR = "Staff membership requires a verified Firebase identity matching this account email.";
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
+}
+
+async function requireVerifiedFirebaseIdentity(user) {
+    if (typeof user.firebase_uid !== "string" || !user.firebase_uid.trim()) {
+        throw httpError(403, VERIFIED_IDENTITY_ERROR);
+    }
+
+    let firebaseUser;
+    try {
+        firebaseUser = await auth.getUser(user.firebase_uid);
+    } catch (error) {
+        if (["auth/user-not-found", "auth/invalid-uid"].includes(error?.code)) {
+            throw httpError(403, VERIFIED_IDENTITY_ERROR);
+        }
+        throw error;
+    }
+
+    const accountEmail = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    const verifiedEmail = typeof firebaseUser.email === "string"
+        ? firebaseUser.email.trim().toLowerCase()
+        : "";
+    if (firebaseUser.uid !== user.firebase_uid
+        || firebaseUser.disabled
+        || firebaseUser.emailVerified !== true
+        || !accountEmail
+        || verifiedEmail !== accountEmail) {
+        throw httpError(403, VERIFIED_IDENTITY_ERROR);
+    }
 }
 
 async function requireRestaurantAdmin(client, firebaseUid, restaurantId, lockRestaurant = false) {
@@ -21,7 +51,6 @@ async function requireRestaurantAdmin(client, firebaseUid, restaurantId, lockRes
 }
 
 function validateScope(role, branchId) {
-    if (role === "admin" && branchId !== null) throw httpError(400, "Admin memberships must be restaurant-wide with branch_id null.");
     if (role !== "admin" && !branchId) throw httpError(400, "A branch_id is required for non-Admin staff.");
 }
 
@@ -69,10 +98,12 @@ export async function createStaffMembership({ firebaseUid, restaurantId, email, 
         validateScope(role, branchId);
         await requireValidBranch(client, restaurantId, branchId);
         const { rows: users } = await client.query(
-            `SELECT id, email, full_name FROM users WHERE lower(email) = lower($1) FOR SHARE`, [email]);
+            `SELECT id, firebase_uid, email, full_name
+             FROM users WHERE lower(email) = lower($1) FOR SHARE`, [email]);
         if (users.length === 0) throw httpError(404, "No synchronized user profile exists for this email.");
         if (users.length > 1) throw httpError(409, "More than one user profile matches this email; resolve the duplicate before assigning staff.");
         const user = users[0];
+        await requireVerifiedFirebaseIdentity(user);
         const { rows: existing } = await client.query(
             `SELECT id FROM restaurant_memberships
              WHERE restaurant_id = $1 AND user_id = $2 AND branch_id IS NOT DISTINCT FROM $3::uuid
@@ -109,6 +140,12 @@ export async function updateStaffMembership({ firebaseUid, restaurantId, members
         const nextStatus = changes.status ?? current.status;
         validateScope(nextRole, nextBranchId);
         await requireValidBranch(client, restaurantId, nextBranchId);
+        if (nextStatus === "active") {
+            const { rows: users } = await client.query(
+                "SELECT firebase_uid, email FROM users WHERE id = $1 FOR SHARE", [current.user_id]);
+            if (!users[0]) throw httpError(409, "The staff account no longer exists.");
+            await requireVerifiedFirebaseIdentity(users[0]);
+        }
         await client.query(
             `UPDATE restaurant_memberships SET role = $3, branch_id = $4, status = $5
              WHERE id = $1 AND restaurant_id = $2`,
@@ -116,7 +153,7 @@ export async function updateStaffMembership({ firebaseUid, restaurantId, members
         await assertActiveAdminRemains(client, restaurantId);
         const { rows } = await client.query(
             `SELECT rm.id AS membership_id, rm.restaurant_id, rm.branch_id, b.name AS branch_name,
-                    rm.role, rm.status, rm.created_at, u.id AS user_id, u.email, u.full_name
+                    rm.role, rm.status, rm.created_at, u.id AS user_id, u.firebase_uid, u.email, u.full_name
              FROM restaurant_memberships rm JOIN users u ON u.id = rm.user_id
              LEFT JOIN branches b ON b.id = rm.branch_id WHERE rm.id = $1`, [membershipId]);
         await client.query("COMMIT"); started = false;

@@ -148,7 +148,7 @@ function mockOrderDetailsPool(t) {
                 rm.user_id === user.id
                 && rm.restaurant_id === branch.restaurant_id
                 && rm.status === "active"
-                && ((rm.role === "admin" && rm.branch_id === null) || (rm.role === "manager" && rm.branch_id === branch.id))
+                && ((rm.role === "admin" && (rm.branch_id === null || rm.branch_id === branch.id)) || (rm.role === "manager" && rm.branch_id === branch.id))
             );
             return allowed
                 ? { rowCount: 1, rows: [{ id: branch.id, restaurant_id: branch.restaurant_id, name: branch.name }] }

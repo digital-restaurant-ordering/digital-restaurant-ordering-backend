@@ -79,7 +79,7 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
                AND r.status = 'active'
                AND rm.status = 'active'
                AND (
-                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    (rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
                     OR (rm.role IN ('manager', 'cook', 'server', 'cashier') AND rm.branch_id = b.id)
                )
              FOR SHARE OF rm`,
@@ -130,7 +130,7 @@ export async function authorizeBranchDashboard(firebaseUid, branchId, restaurant
            AND rm.status = 'active'
            AND ($3::uuid IS NULL OR b.restaurant_id = $3)
            AND (
-                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                (rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
                 OR (rm.role = 'manager' AND rm.branch_id = b.id)
            )
          LIMIT 1`,
@@ -155,7 +155,7 @@ export async function getBranchDashboardSummary({
     if (!branch) {
         throw httpError(
             403,
-            "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch."
+            "An active Admin or assigned Manager membership is required for this branch."
         );
     }
 
@@ -222,7 +222,7 @@ export async function getBranchDashboardSummary({
 export async function listBranchOrders({ firebaseUid, branchId, restaurantId = null, status = null, limit = 20, offset = 0 }) {
     const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
     if (!branch) {
-        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+        throw httpError(403, "An active Admin or assigned Manager membership is required for this branch.");
     }
 
     const [ordersResult, countResult] = await Promise.all([
@@ -267,7 +267,7 @@ export async function listKitchenOrders({ firebaseUid, branchId, limit = 100, of
          WHERE u.firebase_uid = $1 AND b.id = $2
            AND b.status = 'active' AND r.status = 'active'
            AND rm.status = 'active'
-           AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+           AND ((rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
                 OR (rm.role IN ('manager', 'cook') AND rm.branch_id = b.id))
          LIMIT 1`,
         [firebaseUid, branchId]
@@ -392,7 +392,7 @@ export async function getRestaurantDashboardSummary({ firebaseUid, restaurantId 
 export async function getBranchOrderDetails({ firebaseUid, branchId, orderId, restaurantId = null }) {
     const branch = await authorizeBranchDashboard(firebaseUid, branchId, restaurantId);
     if (!branch) {
-        throw httpError(403, "An active restaurant-wide Admin or branch-specific Manager membership is required for this branch.");
+        throw httpError(403, "An active Admin or assigned Manager membership is required for this branch.");
     }
 
     const { rows } = await pool.query(
@@ -502,6 +502,13 @@ export async function getMyOrder(firebaseUid, orderId) {
     if (!rows[0]) return null;
 
     const order = rows[0];
+    const paymentResult = await pool.query(
+        `SELECT id, amount, currency, payment_method, status, transaction_reference,
+                verification_method, verification_note, paid_at, refund_reason,
+                refunded_by, refunded_at, created_at
+         FROM payments WHERE order_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [orderId]
+    );
     const itemsResult = await pool.query(
         `SELECT id, menu_item_id, kitchen_station_id, item_name, unit_price,
                 quantity, line_total, preparation_status, special_instructions, created_at
@@ -530,7 +537,8 @@ export async function getMyOrder(firebaseUid, orderId) {
         }
         for (const item of items) item.modifiers = modifiersByItem.get(item.id) ?? [];
     }
-    return { ...order, items };
+    return { ...order, items, payment: paymentResult.rows[0] ?? null,
+        payment_status: paymentResult.rows[0]?.status ?? null };
 }
 
 export async function createOrder({ firebaseUid, branchId, orderType, tableId, tableQrToken = null,
@@ -670,6 +678,13 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId, t
             [order.id, userId, "Customer placed order"]);
         await client.query("COMMIT");
         transactionStarted = false;
+
+        // TEMPORARY: remove after payment identity diagnosis.
+        console.info("[payment-identity-diagnostic] order-created", {
+            orderId: order.id,
+            firebaseUid,
+            databaseUserId: userId
+        });
 
         return { ...order, ...totalsResult.rows[0], items: createdItems };
     } catch (error) {

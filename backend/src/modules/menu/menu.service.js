@@ -13,7 +13,7 @@ export async function listMenu({ restaurantId, branchId, categoryId }) {
          WHERE c.restaurant_id = $1
            AND mi.is_active = TRUE AND c.is_active = TRUE
            AND ($3::uuid IS NULL OR mi.category_id = $3)
-           AND ($2::uuid IS NULL OR b.id IS NOT NULL AND bmi.id IS NOT NULL)
+           AND ($2::uuid IS NULL OR b.id IS NOT NULL AND bmi.id IS NOT NULL AND bmi.is_available = TRUE)
          ORDER BY c.sort_order, c.name, mi.name`,
         [restaurantId, branchId ?? null, categoryId ?? null]
     );
@@ -30,7 +30,7 @@ export async function getMenuItem(id, branchId) {
          LEFT JOIN branches b ON b.id = $2 AND b.restaurant_id = c.restaurant_id AND b.status = 'active'
          LEFT JOIN branch_menu_items bmi ON bmi.menu_item_id = mi.id AND bmi.branch_id = b.id
          WHERE mi.id = $1 AND mi.is_active = TRUE AND c.is_active = TRUE
-           AND ($2::uuid IS NULL OR b.id IS NOT NULL)`,
+           AND ($2::uuid IS NULL OR b.id IS NOT NULL AND bmi.id IS NOT NULL AND bmi.is_available = TRUE)`,
         [id, branchId ?? null]
     );
     return rows[0] ?? null;
@@ -58,14 +58,14 @@ export async function createMenuItem({ firebaseUid, categoryId, name, descriptio
              WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2
                AND rm.status = 'active' AND rm.role IN ('admin', 'manager')
                AND (
-                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    (rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = $3::uuid))
                     OR (rm.role = 'manager' AND rm.branch_id = $3::uuid)
                )
              FOR SHARE OF rm`,
             [firebaseUid, category.rows[0].restaurant_id, branchId ?? null]
         );
         if (!membership.rowCount) {
-            const error = new Error("An active restaurant-wide Admin membership or an active Manager membership for the target branch is required.");
+            const error = new Error("An active restaurant-wide Admin or assigned branch Admin/Manager membership is required.");
             error.status = 403;
             throw error;
         }

@@ -11,9 +11,9 @@ const [{ default: pool }, { authorize }] = await Promise.all([
 ]);
 
 const restaurantA = "018f47c2-7b2a-7cc3-8a9e-123456789abc";
-const branchA = "018f47c2-7b2a-7cc3-8a9e-123456789abd";
-const branchB = "018f47c2-7b2a-7cc3-8a9e-123456789abe";
-const branchOtherRestaurant = "018f47c2-7b2a-7cc3-8a9e-123456789abf";
+const restaurantB = "018f47c2-7b2a-7cc3-8a9e-123456789abd";
+const branchA = "018f47c2-7b2a-7cc3-8a9e-123456789abe";
+const branchB = "018f47c2-7b2a-7cc3-8a9e-123456789abf";
 
 function response() {
     return {
@@ -24,59 +24,82 @@ function response() {
     };
 }
 
-async function authorizeManager(t, branchId, membershipRows) {
+async function checkAccess(t, { role, branchId = branchA, restaurantId = restaurantA, rows }) {
     const query = t.mock.method(pool, "query", async (sql, params) => {
-        assert.match(sql, /rm\.role = 'manager' AND rm\.branch_id = b\.id/);
+        assert.match(sql, /r\.status = 'active'/);
+        assert.match(sql, /b\.status = 'active'/);
         assert.match(sql, /rm\.status = 'active'/);
-        assert.match(sql, /b\.restaurant_id = rm\.restaurant_id/);
-        assert.deepEqual(params, ["firebase-manager", restaurantA, ["manager"], branchId]);
-        return { rows: membershipRows };
+        assert.match(sql, /rm\.role = 'admin' AND \(rm\.branch_id IS NULL OR rm\.branch_id = b\.id\)/);
+        assert.match(sql, /rm\.role = 'manager' AND rm\.branch_id = b\.id/);
+        assert.deepEqual(params, ["staff-user", restaurantId, [role], branchId]);
+        return { rows };
     });
-    const req = { user: { uid: "firebase-manager" }, params: { restaurantId: restaurantA, branchId }, body: {} };
     const res = response();
     let nextCalled = false;
-    await authorize("manager")(req, res, () => { nextCalled = true; });
-    return { query, req, res, nextCalled };
+    await authorize(role)({
+        user: { uid: "staff-user" },
+        params: { restaurantId, branchId },
+        body: {}
+    }, res, () => { nextCalled = true; });
+    assert.equal(query.mock.callCount(), 1);
+    return { res, nextCalled };
 }
 
-test("Manager can access an assigned branch", async (t) => {
-    const result = await authorizeManager(t, branchA, [{ ok: 1 }]);
+test("restaurant-wide Admin can access an active branch of their restaurant", async (t) => {
+    const result = await checkAccess(t, { role: "admin", rows: [{ ok: 1 }] });
     assert.equal(result.nextCalled, true);
 });
 
-test("Manager can access a second assigned branch", async (t) => {
-    const result = await authorizeManager(t, branchB, [{ ok: 1 }]);
-    assert.equal(result.nextCalled, true);
+test("branch-scoped Admin can access only the assigned active branch", async (t) => {
+    const assigned = await checkAccess(t, { role: "admin", branchId: branchA, rows: [{ ok: 1 }] });
+    assert.equal(assigned.nextCalled, true);
+    const unassigned = await checkAccess(t, { role: "admin", branchId: branchB, rows: [] });
+    assert.equal(unassigned.nextCalled, false);
+    assert.equal(unassigned.res.statusCode, 403);
 });
 
-test("Manager is denied an unassigned branch in the same restaurant", async (t) => {
-    const result = await authorizeManager(t, branchB, []);
+test("Manager can access an assigned active branch and not an unassigned branch", async (t) => {
+    const assigned = await checkAccess(t, { role: "manager", branchId: branchA, rows: [{ ok: 1 }] });
+    assert.equal(assigned.nextCalled, true);
+    const unassigned = await checkAccess(t, { role: "manager", branchId: branchB, rows: [] });
+    assert.equal(unassigned.nextCalled, false);
+    assert.equal(unassigned.res.statusCode, 403);
+});
+
+test("unscoped Manager receives no branch access", async (t) => {
+    const result = await checkAccess(t, { role: "manager", rows: [] });
     assert.equal(result.nextCalled, false);
     assert.equal(result.res.statusCode, 403);
 });
 
-test("Manager is denied a branch in another restaurant", async (t) => {
-    const result = await authorizeManager(t, branchOtherRestaurant, []);
+test("inactive memberships and suspended restaurants are denied by active-state SQL guards", async (t) => {
+    const inactiveMembership = await checkAccess(t, { role: "manager", rows: [] });
+    assert.equal(inactiveMembership.nextCalled, false);
+    const suspendedRestaurant = await checkAccess(t, { role: "admin", rows: [] });
+    assert.equal(suspendedRestaurant.nextCalled, false);
+});
+
+test("an active membership does not authorize an inactive branch", async (t) => {
+    const result = await checkAccess(t, { role: "admin", branchId: branchA, rows: [] });
     assert.equal(result.nextCalled, false);
     assert.equal(result.res.statusCode, 403);
 });
 
-test("inactive Manager membership is denied", async (t) => {
-    const result = await authorizeManager(t, branchA, []);
+test("cross-restaurant access is denied", async (t) => {
+    const result = await checkAccess(t, { role: "manager", restaurantId: restaurantB, rows: [] });
     assert.equal(result.nextCalled, false);
     assert.equal(result.res.statusCode, 403);
 });
 
-test("branch authorization uses the route target instead of a different body branch", async (t) => {
-    const query = t.mock.method(pool, "query", async (sql, params) => {
-        assert.match(sql, /rm\.branch_id = b\.id/);
-        assert.equal(params[3], branchA);
+test("branch authorization uses route branch over a conflicting body branch", async (t) => {
+    const query = t.mock.method(pool, "query", async (_sql, params) => {
+        assert.deepEqual(params, ["staff-user", restaurantA, ["manager"], branchA]);
         return { rows: [{ ok: 1 }] };
     });
     const res = response();
     let nextCalled = false;
     await authorize("manager")({
-        user: { uid: "firebase-manager" },
+        user: { uid: "staff-user" },
         params: { restaurantId: restaurantA, branchId: branchA },
         body: { branch_id: branchB }
     }, res, () => { nextCalled = true; });

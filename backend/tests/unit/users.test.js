@@ -24,68 +24,84 @@ function response() {
 function profileAndMembershipQueries(t, memberships) {
     const query = t.mock.method(pool, "query", async (sql, params) => {
         if (sql.includes("FROM users") && sql.includes("firebase_uid")) {
-            assert.deepEqual(params, ["firebase-user"]);
-            return { rows: [{ id: "database-user-id", firebase_uid: "firebase-user" }] };
+            assert.deepEqual(params, ["auth-subject"]);
+            return { rows: [{ id: "database-user-id", firebase_uid: "auth-subject" }] };
         }
         assert.match(sql, /FROM restaurant_memberships rm/);
         assert.match(sql, /rm\.user_id = \$1/);
-        assert.match(sql, /rm\.status = 'active'/);
-        assert.match(sql, /r\.status = 'active'/);
-        assert.match(sql, /rm\.branch_id IS NULL OR b\.id IS NOT NULL/);
+        assert.match(sql, /r\.status AS restaurant_status/);
+        assert.match(sql, /b\.status AS branch_status/);
+        assert.doesNotMatch(sql, /rm\.status\s*=\s*'active'/);
+        assert.doesNotMatch(sql, /r\.status\s*=\s*'active'/);
+        assert.doesNotMatch(sql, /b\.status\s*=\s*'active'/);
         assert.deepEqual(params, ["database-user-id"]);
         return { rows: memberships };
     });
     return query;
 }
 
-test("returns an empty membership list for an authenticated user with no staff memberships", async (t) => {
+test("customer with no memberships receives an empty array", async (t) => {
     const query = profileAndMembershipQueries(t, []);
     const res = response();
-    await getMyMemberships({ user: { uid: "firebase-user" } }, res);
+    await getMyMemberships({ user: { uid: "auth-subject" } }, res);
     assert.deepEqual(res.body, { success: true, memberships: [] });
     assert.equal(query.mock.callCount(), 2);
 });
 
-test("returns one active membership with its branch scope", async (t) => {
-    const activeMembership = {
-        id: "membership-1", restaurant_id: "restaurant-1", restaurant_name: "Delish",
-        branch_id: "branch-1", branch_name: "Central", role: "cook", status: "active"
+test("returns active membership on an active branch with both statuses", async (t) => {
+    const membership = {
+        id: "m-active", restaurant_id: "r-active", restaurant_name: "Delish", restaurant_status: "active",
+        branch_id: "b-active", branch_name: "Central", branch_status: "active", role: "cook", status: "active"
     };
-    profileAndMembershipQueries(t, [activeMembership]);
+    profileAndMembershipQueries(t, [membership]);
     const res = response();
-    await getMyMemberships({ user: { uid: "firebase-user" } }, res);
-    assert.deepEqual(res.body.memberships, [activeMembership]);
+    await getMyMemberships({ user: { uid: "auth-subject" } }, res);
+    assert.deepEqual(res.body.memberships, [membership]);
 });
 
-test("returns multiple active memberships without combining their restaurant or branch scope", async (t) => {
+test("keeps an active membership for an inactive branch visible with its branch status", async (t) => {
+    const membership = {
+        id: "m-branch-disabled", restaurant_id: "r-active", restaurant_name: "Delish", restaurant_status: "active",
+        branch_id: "b-inactive", branch_name: "Closed", branch_status: "inactive", role: "manager", status: "active"
+    };
+    profileAndMembershipQueries(t, [membership]);
+    const res = response();
+    await getMyMemberships({ user: { uid: "auth-subject" } }, res);
+    assert.deepEqual(res.body.memberships, [membership]);
+    assert.equal(res.body.memberships[0].status, "active");
+    assert.equal(res.body.memberships[0].branch_status, "inactive");
+});
+
+test("keeps inactive membership status distinct from active memberships", async (t) => {
     const memberships = [
-        { id: "membership-1", restaurant_id: "restaurant-1", restaurant_name: "Delish", branch_id: null, branch_name: null, role: "admin", status: "active" },
-        { id: "membership-2", restaurant_id: "restaurant-2", restaurant_name: "Noodle House", branch_id: "branch-2", branch_name: "Riverside", role: "server", status: "active" }
+        { id: "m-on", restaurant_id: "r1", restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "cook", status: "active" },
+        { id: "m-off", restaurant_id: "r1", restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "manager", status: "inactive" }
     ];
     profileAndMembershipQueries(t, memberships);
     const res = response();
-    await getMyMemberships({ user: { uid: "firebase-user" } }, res);
+    await getMyMemberships({ user: { uid: "auth-subject" } }, res);
     assert.deepEqual(res.body.memberships, memberships);
 });
 
-test("resolves memberships only through the authenticated user's database id", async (t) => {
-    const query = profileAndMembershipQueries(t, []);
+test("keeps memberships for suspended restaurants visible but labeled", async (t) => {
+    const membership = {
+        id: "m-suspended", restaurant_id: "r-suspended", restaurant_name: "Suspended", restaurant_status: "suspended",
+        branch_id: "b-suspended", branch_name: "Branch", branch_status: "active", role: "admin", status: "active"
+    };
+    profileAndMembershipQueries(t, [membership]);
     const res = response();
-    await getMyMemberships({ user: { uid: "firebase-user" } }, res);
+    await getMyMemberships({ user: { uid: "auth-subject" } }, res);
+    assert.deepEqual(res.body.memberships, [membership]);
+});
+
+test("membership rows remain scoped to the authenticated user's database ID", async (t) => {
+    const query = profileAndMembershipQueries(t, []);
+    await getMyMemberships({ user: { uid: "auth-subject" } }, response());
     assert.deepEqual(query.mock.calls[1].arguments[1], ["database-user-id"]);
     assert.equal(query.mock.calls.some(({ arguments: args }) => args[1]?.includes("other-user-id")), false);
 });
 
-test("the membership query excludes inactive membership, restaurant, and branch records", async (t) => {
-    const query = profileAndMembershipQueries(t, []);
-    await getMyMemberships({ user: { uid: "firebase-user" } }, response());
-    const sql = query.mock.calls[1].arguments[0];
-    assert.match(sql, /rm\.status = 'active'/);
-    assert.match(sql, /r\.status = 'active'/);
-    assert.match(sql, /b\.status = 'active'/);
-});
-
-test("requires a Firebase token before accessing memberships", async () => {
+test("requires a bearer token before accessing memberships", async () => {
     let nextCalled = false;
     const res = response();
     await authenticate({ headers: {} }, res, () => { nextCalled = true; });

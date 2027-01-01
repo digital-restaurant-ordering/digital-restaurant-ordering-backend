@@ -80,17 +80,20 @@ test("returns order details with their stored item and modifier snapshots", asyn
         if (call === 1) {
             assert.match(sql, /u\.firebase_uid = \$1 AND o\.id = \$2/);
             assert.deepEqual(params, ["firebase-customer", orderId]);
-            return { rows: [{ id: orderId, total: "10.50" }] };
+        return { rows: [{ id: orderId, total: "10.50" }] };
         }
-        if (call === 2) return { rows: [{ id: itemId, item_name: "Noodles", quantity: 2, line_total: "10.50" }] };
+      if (call === 2) return { rows: [{ id: "payment-id", amount: "10.50", status: "pending", payment_method: "aba_qr", transaction_reference: "ABA-REF" }] };
+      if (call === 3) return { rows: [{ id: itemId, item_name: "Noodles", quantity: 2, line_total: "10.50" }] };
         assert.match(sql, /WHERE oi\.order_id = \$1/);
         return { rows: [{ order_item_id: itemId, modifier_id: null, modifier_name: "Extra tofu", additional_price: "0.75" }] };
     });
     const res = response();
     await getMyOrderById({ params: { id: orderId }, user: { uid: "firebase-customer" } }, res, assert.fail);
     assert.equal(res.body.order.total, "10.50");
+    assert.equal(res.body.order.payment.status, "pending");
+    assert.equal(res.body.order.payment.transaction_reference, "ABA-REF");
     assert.deepEqual(res.body.order.items[0].modifiers, [{ id: null, name: "Extra tofu", additional_price: "0.75" }]);
-    assert.equal(query.mock.callCount(), 3);
+    assert.equal(query.mock.callCount(), 4);
 });
 
 test("rejects malformed order ids without querying", async (t) => {
@@ -141,10 +144,12 @@ test("lets an authorized cook advance an order and records history atomically", 
     t.mock.method(pool, "connect", async () => client);
 
     const emitted = [];
+    t.mock.method(pool, "query", async (_sql, params) => ({ rows: [{ uid: params[0][0] }] }));
+    const roomSocket = { data: { user: { uid: "firebase-cook" } }, emit: (event, payload) => emitted.push({ event, payload }), leave: async () => {} };
     const res = response();
     await patchOrderStatus({
         params: { id: orderId }, body: { status: "preparing", note: "Started cooking" }, user: { uid: "firebase-cook" },
-        app: { get: () => ({ to: (room) => ({ emit: (event, payload) => emitted.push({ room, event, payload }) }) }) },
+        app: { get: () => ({ in: (room) => ({ fetchSockets: async () => [{ ...roomSocket, emit: (event, payload) => emitted.push({ room, event, payload }) }] }) }) },
     }, res, assert.fail);
     assert.equal(res.body.order.status, "preparing");
     assert.deepEqual(emitted.map(({ room, event }) => [room, event]), [
@@ -168,6 +173,8 @@ test("status authorization requires active exact-branch operational membership a
         { uid: "assigned-cook", role: "cook", branch: orderBranch, next: "preparing", allowed: true },
         { uid: "wrong-branch-server", role: "server", branch: otherBranch, next: "accepted", allowed: false },
         { uid: "wide-admin", role: "admin", branch: null, next: "accepted", allowed: true },
+        { uid: "assigned-admin", role: "admin", branch: orderBranch, next: "accepted", allowed: true },
+        { uid: "other-branch-admin", role: "admin", branch: otherBranch, next: "accepted", allowed: false },
         { uid: "assigned-manager", role: "manager", branch: orderBranch, next: "preparing", allowed: true },
         { uid: "inactive-cashier", role: "cashier", branch: orderBranch, next: "accepted", active: false, allowed: false },
     ];
@@ -183,9 +190,8 @@ test("status authorization requires active exact-branch operational membership a
                     }
                     if (statement.startsWith("SELECT 1 FROM payments WHERE order_id")) return { rowCount: 1, rows: [{ "?column?": 1 }] };
                     if (statement.includes("FROM restaurant_memberships rm")) {
-                        assert.match(statement, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
+                        assert.match(statement, /rm\.role = 'admin' AND \(rm\.branch_id IS NULL OR rm\.branch_id = b\.id\)/);
                         assert.match(statement, /rm\.role IN \('manager', 'cook', 'server', 'cashier'\) AND rm\.branch_id = b\.id/);
-                        assert.doesNotMatch(statement, /rm\.branch_id IS NULL OR rm\.branch_id = b\.id/);
                         const exactScope = scenario.branch === orderBranch || (scenario.role === "admin" && scenario.branch === null);
                         return exactScope && scenario.active !== false
                             ? { rowCount: 1, rows: [{ user_id: "staff-db-id", role: scenario.role }] }

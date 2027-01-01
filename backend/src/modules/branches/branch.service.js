@@ -24,7 +24,7 @@ async function requireBranchManagerOrAdmin(client, firebaseUid, branchId, lock =
          FROM branches b
          JOIN restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
          JOIN restaurant_memberships rm ON rm.restaurant_id = b.restaurant_id AND rm.status = 'active'
-          AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+          AND ((rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
             OR (rm.role = 'manager' AND rm.branch_id = b.id))
          JOIN users u ON u.id = rm.user_id AND u.firebase_uid = $1
          WHERE b.id = $2 AND b.status = 'active'
@@ -39,39 +39,47 @@ async function requireBranchManagerOrAdmin(client, firebaseUid, branchId, lock =
 export async function listBranches(restaurantId, firebaseUid) {
     const client = await pool.connect();
     try {
-        const access = await client.query(
-            `SELECT rm.role, rm.branch_id FROM restaurant_memberships rm
-             JOIN users u ON u.id = rm.user_id
-             JOIN restaurants r ON r.id = rm.restaurant_id AND r.status = 'active'
-             WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2 AND rm.status = 'active'
-               AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
-                 OR (rm.role = 'manager' AND EXISTS (
-                     SELECT 1 FROM branches b WHERE b.id = rm.branch_id
-                       AND b.restaurant_id = rm.restaurant_id AND b.status = 'active')))
-             ORDER BY CASE WHEN rm.role = 'admin' THEN 0 ELSE 1 END
-             LIMIT 1`, [firebaseUid, restaurantId]);
-        if (!access.rowCount) throw httpError(403, "Active Admin or Manager access to this restaurant is required.");
-        const membership = access.rows[0];
         const { rows } = await client.query(
-            `SELECT id, restaurant_id, name, address, phone, status,
-                    aba_qr_image_url, aba_account_name, created_at, updated_at
-             FROM branches WHERE restaurant_id = $1
-               AND ($2::varchar = 'admin' OR id = $3::uuid)
-             ORDER BY name, id`, [restaurantId, membership.role, membership.branch_id]);
+            `SELECT b.id, b.restaurant_id, b.name, b.address, b.phone, b.status,
+                    b.created_at, b.updated_at
+             FROM branches b
+             JOIN restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
+             WHERE b.restaurant_id = $2 AND b.status = 'active'
+               AND EXISTS (
+                   SELECT 1 FROM restaurant_memberships rm
+                   JOIN users u ON u.id = rm.user_id
+                   WHERE u.firebase_uid = $1 AND rm.restaurant_id = b.restaurant_id
+                     AND rm.status = 'active'
+                     AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+                       OR (rm.role IN ('admin', 'manager') AND rm.branch_id = b.id))
+               )
+             ORDER BY b.name, b.id`, [firebaseUid, restaurantId]);
+        if (!rows.length) {
+            const { rowCount } = await client.query(
+                `SELECT 1 FROM restaurant_memberships rm JOIN users u ON u.id = rm.user_id
+                 JOIN restaurants r ON r.id = rm.restaurant_id AND r.status = 'active'
+                 WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2 AND rm.status = 'active'
+                   AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+                     OR (rm.role IN ('admin', 'manager') AND EXISTS (
+                         SELECT 1 FROM branches b WHERE b.id = rm.branch_id
+                           AND b.restaurant_id = rm.restaurant_id AND b.status = 'active')))
+                 LIMIT 1`, [firebaseUid, restaurantId]);
+            if (!rowCount) throw httpError(403, "Active Admin or assigned Manager access to this restaurant is required.");
+        }
         return rows;
     } finally { client.release(); }
 }
 
-export async function createBranch({ firebaseUid, restaurantId, name, address, phone, abaQrImageUrl, abaAccountName }) {
+export async function createBranch({ firebaseUid, restaurantId, name, address, phone }) {
     const client = await pool.connect();
     try {
         await requireRestaurantAdmin(client, firebaseUid, restaurantId);
         const { rows } = await client.query(
-            `INSERT INTO branches (restaurant_id, name, address, phone, aba_qr_image_url, aba_account_name)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            `INSERT INTO branches (restaurant_id, name, address, phone)
+             VALUES ($1, $2, $3, $4)
              RETURNING id, restaurant_id, name, address, phone, status,
-                       aba_qr_image_url, aba_account_name, created_at, updated_at`,
-            [restaurantId, name, address, phone ?? null, abaQrImageUrl ?? null, abaAccountName ?? null]
+                       created_at, updated_at`,
+            [restaurantId, name, address, phone ?? null]
         );
         return rows[0];
     } finally { client.release(); }
@@ -86,16 +94,12 @@ export async function updateBranch({ firebaseUid, branchId, changes }) {
                 name = COALESCE($2, name), address = COALESCE($3, address),
                 phone = CASE WHEN $4 THEN $5 ELSE phone END,
                 status = COALESCE($6, status),
-                aba_qr_image_url = CASE WHEN $7 THEN $8 ELSE aba_qr_image_url END,
-                aba_account_name = CASE WHEN $9 THEN $10 ELSE aba_account_name END,
                 updated_at = NOW()
-             WHERE id = $1 AND restaurant_id = $11
+             WHERE id = $1 AND restaurant_id = $7
              RETURNING id, restaurant_id, name, address, phone, status,
-                       aba_qr_image_url, aba_account_name, created_at, updated_at`,
+                       created_at, updated_at`,
             [branchId, changes.name ?? null, changes.address ?? null,
                 changes.phone !== undefined, changes.phone ?? null, changes.status ?? null,
-                changes.abaQrImageUrl !== undefined, changes.abaQrImageUrl ?? null,
-                changes.abaAccountName !== undefined, changes.abaAccountName ?? null,
                 branch.restaurant_id]
         );
         return rows[0] ?? null;
@@ -109,8 +113,7 @@ export async function deactivateBranch(firebaseUid, branchId) {
         const { rows } = await client.query(
             `UPDATE branches SET status = 'inactive', updated_at = NOW()
              WHERE id = $1 AND status <> 'inactive'
-             RETURNING id, restaurant_id, name, address, phone, status,
-                       aba_qr_image_url, aba_account_name, created_at, updated_at`, [branchId]);
+             RETURNING id, restaurant_id, name, address, phone, status, created_at, updated_at`, [branchId]);
         return rows[0] ?? null;
     } finally { client.release(); }
 }
@@ -130,7 +133,6 @@ export async function getTableQrContext(token) {
     const { rows } = await pool.query(
         `SELECT r.id AS restaurant_id, r.name AS restaurant_name,
                 b.id AS branch_id, b.name AS branch_name, b.address AS branch_address,
-                b.aba_qr_image_url, b.aba_account_name,
                 t.id AS table_id, t.table_number, t.capacity
          FROM restaurant_tables t
          JOIN branches b ON b.id = t.branch_id AND b.status = 'active'
@@ -141,8 +143,7 @@ export async function getTableQrContext(token) {
     if (!row) return null;
     return {
         restaurant: { id: row.restaurant_id, name: row.restaurant_name },
-        branch: { id: row.branch_id, name: row.branch_name, address: row.branch_address,
-            aba_qr_image_url: row.aba_qr_image_url, aba_account_name: row.aba_account_name },
+        branch: { id: row.branch_id, name: row.branch_name, address: row.branch_address },
         table: { id: row.table_id, table_number: row.table_number, capacity: row.capacity },
         order_context: { restaurant_id: row.restaurant_id, branch_id: row.branch_id,
             table_id: row.table_id, order_type: "dine_in" }

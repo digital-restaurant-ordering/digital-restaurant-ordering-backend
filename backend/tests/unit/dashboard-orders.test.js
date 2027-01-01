@@ -17,6 +17,7 @@ const BRANCH_B1 = "20000000-0000-4000-8000-000000000003";
 
 const USERS = new Map([
     ["uid-admin-a", { id: "u-admin-a", full_name: "Admin A" }],
+    ["uid-admin-a1", { id: "u-admin-a1", full_name: "Branch Admin A1" }],
     ["uid-manager-a1", { id: "u-manager-a1", full_name: "Manager A1" }],
     ["uid-manager-null", { id: "u-manager-null", full_name: "Null Manager" }],
     ["uid-inactive-mgr", { id: "u-inactive-mgr", full_name: "Inactive Manager" }],
@@ -37,6 +38,7 @@ const BRANCHES = new Map([
 
 const MEMBERSHIPS = [
     { user_id: "u-admin-a", restaurant_id: REST_A, branch_id: null, role: "admin", status: "active" },
+    { user_id: "u-admin-a1", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "admin", status: "active" },
     { user_id: "u-manager-a1", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "manager", status: "active" },
     { user_id: "u-manager-null", restaurant_id: REST_A, branch_id: null, role: "manager", status: "active" },
     { user_id: "u-inactive-mgr", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "manager", status: "inactive" },
@@ -73,7 +75,7 @@ function response() {
 function mockDashboardPool(t) {
     return t.mock.method(pool, "query", async (sql, params) => {
         if (sql.includes("FROM restaurant_memberships rm")) {
-            assert.match(sql, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
+            assert.match(sql, /rm\.role = 'admin' AND \(rm\.branch_id IS NULL OR rm\.branch_id = b\.id\)/);
             assert.match(sql, /rm\.role = 'manager' AND rm\.branch_id = b\.id/);
             const [firebaseUid, branchId, restaurantId] = params;
             const user = USERS.get(firebaseUid);
@@ -89,7 +91,7 @@ function mockDashboardPool(t) {
                 rm.user_id === user.id
                 && rm.restaurant_id === branch.restaurant_id
                 && rm.status === "active"
-                && ((rm.role === "admin" && rm.branch_id === null) || (rm.role === "manager" && rm.branch_id === branch.id))
+                && ((rm.role === "admin" && (rm.branch_id === null || rm.branch_id === branch.id)) || (rm.role === "manager" && rm.branch_id === branch.id))
             );
             return allowed
                 ? { rowCount: 1, rows: [{ id: branch.id, restaurant_id: branch.restaurant_id, name: branch.name }] }
@@ -227,6 +229,29 @@ test("assigned Manager can list branch orders and view summary", async (t) => {
     await getBranchSummary({ params: { branchId: BRANCH_A1 }, query: {}, user: { uid: "uid-manager-a1" } }, summaryRes, assert.fail);
     assert.equal(summaryRes.statusCode, 200);
     assert.equal(summaryRes.body.summary.total_orders, 3);
+});
+
+test("branch-scoped Admin can list only the assigned branch's orders and summary", async (t) => {
+    mockDashboardPool(t);
+    const listRes = response();
+    await getBranchOrders({
+        params: { branchId: BRANCH_A1 }, query: {}, user: { uid: "uid-admin-a1" }
+    }, listRes, assert.fail);
+    assert.equal(listRes.statusCode, 200);
+    assert.ok(listRes.body.orders.length > 0);
+
+    const summaryRes = response();
+    await getBranchSummary({
+        params: { branchId: BRANCH_A1 }, query: {}, user: { uid: "uid-admin-a1" }
+    }, summaryRes, assert.fail);
+    assert.equal(summaryRes.statusCode, 200);
+
+    const deniedRes = response();
+    let deniedError;
+    await getBranchOrders({
+        params: { branchId: BRANCH_A2 }, query: {}, user: { uid: "uid-admin-a1" }
+    }, deniedRes, (error) => { deniedError = error; });
+    assert.equal(deniedError?.status, 403);
 });
 
 test("unassigned Manager, null-branch Manager, inactive Manager, Cook, and Customer are denied", async (t) => {

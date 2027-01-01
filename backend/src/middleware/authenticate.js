@@ -1,5 +1,6 @@
 
 import { auth } from "../config/firebase-admin.js";
+import { isLocalTokenRevoked, verifyToken } from "../modules/users/password-auth.js";
 
 const INVALID_TOKEN_CODES = new Set([
     "auth/argument-error",
@@ -24,14 +25,38 @@ export const authenticate = async (req, res, next) => {
             });
         }
 
-        const decodedToken = await auth.verifyIdToken(match[1], true);
+        let decodedToken;
+        let authProvider;
+        try {
+            // Local-password and Firebase identities both resolve through the
+            // same users.firebase_uid subject column.
+            decodedToken = verifyToken(match[1]);
+            if (await isLocalTokenRevoked(decodedToken.uid, decodedToken.tokenVersion)) {
+                return res.status(401).json({ success: false, message: "Invalid or expired authentication token." });
+            }
+            authProvider = "local";
+        } catch {
+            try {
+                decodedToken = await auth.verifyIdToken(match[1], true);
+                authProvider = "firebase";
+            } catch (error) {
+                if (!INVALID_TOKEN_CODES.has(error?.code)) {
+                    return next(error);
+                }
+                return res.status(401).json({
+                    success: false,
+                    message: "Invalid or expired authentication token."
+                });
+            }
+        }
 
         req.user = {
             uid: decodedToken.uid,
             email: decodedToken.email || null,
             emailVerified: decodedToken.email_verified || false,
             name: decodedToken.name || null,
-            role: decodedToken.role || null
+            role: decodedToken.role || null,
+            authProvider
         };
 
         return next();

@@ -9,6 +9,7 @@ import {
     listMyOrders,
     transitionOrder
 } from "./order.service.js";
+import { emitAuthorizedRoom } from "../../realtime/room-access.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "canceled"]);
@@ -31,10 +32,10 @@ export async function getKitchenOrders(req, res, next) {
     }
 }
 
-function emitSafely(req, room, event, payload) {
+async function emitSafely(req, room, event, payload) {
     try {
         const io = req.app?.get("io");
-        if (io) io.to(room).emit(event, payload);
+        if (io) await emitAuthorizedRoom(io, room, event, payload);
     } catch (error) {
         // The database transaction is already committed; realtime delivery must
         // never turn a successful order write into an apparent API failure.
@@ -208,8 +209,8 @@ export async function patchOrderStatus(req, res, next) {
             status: order.status,
             updated_at: order.updated_at
         };
-        emitSafely(req, `order:${order.id}`, "order:status_updated", statusPayload);
-        emitSafely(req, `branch:${order.branch_id}`, "order:status_updated", statusPayload);
+        await emitSafely(req, `order:${order.id}`, "order:status_updated", statusPayload);
+        await emitSafely(req, `branch:${order.branch_id}`, "order:status_updated", statusPayload);
         return res.json({ success: true, order });
     } catch (error) {
         return next(error);

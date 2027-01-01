@@ -1,11 +1,18 @@
 import {
     confirmPayment, listBranchPaymentOrders, recordPayment, refundPayment, rejectPayment
 } from "./payment.service.js";
+import { emitAuthorizedRoom } from "../../realtime/room-access.js";
+import { getSharedAbaQrConfig } from "../../config/platform-payment.js";
+import pool from "../../config/database.js";
 
-function emitSafely(req, room, event, payload) {
+export function getSharedAbaQr(req, res) {
+    return res.json({ success: true, aba_qr: getSharedAbaQrConfig() });
+}
+
+async function emitSafely(req, room, event, payload) {
     try {
         const io = req.app?.get("io");
-        if (io) io.to(room).emit(event, payload);
+        if (io) await emitAuthorizedRoom(io, room, event, payload);
     } catch (error) {
         console.error(`Socket.IO ${event} emit failed for ${room}:`, error?.message ?? error);
     }
@@ -30,8 +37,16 @@ export async function postPayment(req, res, next) {
     if (!["aba_qr", "qr_payment", "cash"].includes(body.payment_method)) {
         return fail(res, 400, "payment_method must be aba_qr, qr_payment, or cash.");
     }
+    if (body.transaction_reference !== undefined
+        && (typeof body.transaction_reference !== "string" || body.transaction_reference.trim().length > 150)) {
+        return fail(res, 400, "transaction_reference must be a string of at most 150 characters.");
+    }
+    if (body.payment_method === "cash" && body.transaction_reference?.trim()) {
+        return fail(res, 400, "Cash payments do not use an ABA transaction reference.");
+    }
     try {
-        const payment = await recordPayment({ firebaseUid: req.user.uid, orderId, paymentMethod: body.payment_method });
+        const payment = await recordPayment({ firebaseUid: req.user.uid, orderId, paymentMethod: body.payment_method,
+            transactionReference: body.transaction_reference?.trim() || null });
         return res.status(201).json({ success: true, payment });
     } catch (error) { return next(error); }
 }
@@ -51,7 +66,10 @@ async function getBranchPaymentOrders(req, res, next, pendingOnly) {
 }
 
 export const getPendingPaymentOrders = (req, res, next) => getBranchPaymentOrders(req, res, next, true);
-export const getAllBranchPaymentOrders = (req, res, next) => getBranchPaymentOrders(req, res, next, false);
+export const getAllBranchPaymentOrders = (req, res, next) => {
+    res.set("X-Debug-Handler", "payment-list-v1");
+    return getBranchPaymentOrders(req, res, next, false);
+};
 
 export async function postConfirmPayment(req, res, next) {
     const { paymentId } = req.params;
@@ -73,9 +91,9 @@ export async function postConfirmPayment(req, res, next) {
             const payload = { order_id: result.order.id, branch_id: result.order.branch_id,
                 order_number: result.order.order_number, status: result.order.status,
                 updated_at: result.order.updated_at };
-            emitSafely(req, `order:${result.order.id}`, "order:status_updated", payload);
-            emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
-            emitSafely(req, `branch:${result.order.branch_id}`, "order:new", { order: result.order });
+            await emitSafely(req, `order:${result.order.id}`, "order:status_updated", payload);
+            await emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
+            await emitSafely(req, `branch:${result.order.branch_id}`, "order:new", { order: result.order });
         }
         return res.json({ success: true, ...result });
     } catch (error) { return next(error); }
@@ -90,6 +108,21 @@ export async function postRejectPayment(req, res, next) {
     }
     try {
         const payment = await rejectPayment({ firebaseUid: req.user.uid, paymentId, reason: body.reason.trim() });
+        const { rows: branchRows } = await pool.query(
+            `SELECT o.branch_id FROM payments p JOIN orders o ON o.id = p.order_id
+             WHERE p.id = $1`,
+            [payment.id]);
+        const branchId = branchRows[0]?.branch_id ?? null;
+        const payload = {
+            order_id: payment.order_id,
+            branch_id: branchId,
+            payment_id: payment.id,
+            payment_status: payment.status
+        };
+        await emitSafely(req, `order:${payment.order_id}`, "payment:status_updated", payload);
+        if (branchId) {
+            await emitSafely(req, `branch:${branchId}`, "payment:status_updated", payload);
+        }
         return res.json({ success: true, payment });
     } catch (error) { return next(error); }
 }
@@ -106,8 +139,8 @@ export async function postRefundPayment(req, res, next) {
         if (!result.already_refunded && result.order?.status === "refunded") {
             const payload = { order_id: result.order.id, branch_id: result.order.branch_id,
                 order_number: result.order.order_number, status: "refunded", updated_at: result.order.updated_at };
-            emitSafely(req, `order:${result.order.id}`, "order:status_updated", payload);
-            emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
+            await emitSafely(req, `order:${result.order.id}`, "order:status_updated", payload);
+            await emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
         }
         return res.json({ success: true, ...result });
     } catch (error) { return next(error); }

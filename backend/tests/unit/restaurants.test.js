@@ -53,11 +53,11 @@ test("returns 404 for a missing or inactive restaurant", async (t) => {
 });
 
 test("public branch endpoint returns active branches with only public fields", async (t) => {
-    const branches = [{ id: branchId, restaurant_id: restaurantId, name: "Central", address: "1 Main St", aba_qr_image_url: "https://example.test/aba.png", aba_account_name: "Cafe Central" }];
+    const branches = [{ id: branchId, restaurant_id: restaurantId, name: "Central", address: "1 Main St" }];
     const query = t.mock.method(pool, "query", async (sql, params) => {
         assert.match(sql, /r\.status = 'active'/);
         assert.match(sql, /b\.status = 'active'/);
-        assert.match(sql, /SELECT b\.id, b\.restaurant_id, b\.name, b\.address,\s+b\.aba_qr_image_url, b\.aba_account_name/);
+        assert.match(sql, /SELECT b\.id, b\.restaurant_id, b\.name, b\.address/);
         assert.deepEqual(params, [restaurantId]);
         return { rows: branches };
     });
@@ -122,8 +122,8 @@ test("dashboard branch route remains protected by authentication", () => {
 test("dashboard branch endpoint returns only branches allowed by an active restaurant-wide Admin", async (t) => {
     const branch = { id: branchId, restaurant_id: restaurantId, name: "Central" };
     const query = t.mock.method(pool, "query", async (sql, params) => {
-        assert.match(sql, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
-        assert.match(sql, /em\.role = 'manager' AND em\.branch_id = b\.id/);
+        assert.match(sql, /rm\.role = 'admin'/);
+        assert.match(sql, /em\.role IN \('admin', 'manager', 'cashier'\) AND em\.branch_id = b\.id/);
         assert.match(sql, /rm\.status = 'active'/);
         assert.deepEqual(params, ["firebase-admin", restaurantId]);
         return { rows: [{ authorized: true, branches: [branch] }] };
@@ -138,8 +138,8 @@ test("dashboard branch endpoint returns only explicitly assigned active Manager 
     const branch = { id: branchId, restaurant_id: restaurantId, name: "Central" };
     t.mock.method(pool, "query", async (sql, params) => {
         assert.match(sql, /rm\.status = 'active'/);
-        assert.match(sql, /em\.role = 'manager' AND EXISTS/);
-        assert.match(sql, /em\.role = 'manager' AND em\.branch_id = b\.id/);
+        assert.match(sql, /em\.role IN \('admin', 'manager', 'cashier'\) AND EXISTS/);
+        assert.match(sql, /em\.role IN \('admin', 'manager', 'cashier'\) AND em\.branch_id = b\.id/);
         assert.deepEqual(params, ["firebase-manager", restaurantId]);
         return { rows: [{ authorized: true, branches: [branch] }] };
     });
@@ -150,13 +150,30 @@ test("dashboard branch endpoint returns only explicitly assigned active Manager 
 
 test("dashboard branch endpoint denies an unassigned restaurant and does not list branches", async (t) => {
     const query = t.mock.method(pool, "query", async (sql) => {
-        assert.match(sql, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
-        assert.match(sql, /rm\.role = 'manager'/);
+        assert.match(sql, /rm\.role = 'admin'/);
+        assert.match(sql, /rm\.role IN \('manager', 'cashier'\)/);
         return { rows: [{ authorized: false, branches: [] }] };
     });
     const res = response();
     await controller.getDashboardBranches({ params: { id: restaurantId }, user: { uid: "firebase-manager" } }, res, assert.fail);
     assert.equal(res.statusCode, 403);
+    assert.equal(query.mock.callCount(), 1);
+});
+
+test("dashboard branch endpoint permits an active cashier only on the explicitly assigned active branch", async (t) => {
+    const branch = { id: branchId, restaurant_id: restaurantId, name: "Central" };
+    const query = t.mock.method(pool, "query", async (sql, params) => {
+        assert.match(sql, /rm\.role IN \('manager', 'cashier'\) AND rm\.branch_id IS NOT NULL/);
+        assert.match(sql, /em\.role IN \('admin', 'manager', 'cashier'\) AND em\.branch_id = b\.id/);
+        assert.match(sql, /rm\.status = 'active'/);
+        assert.match(sql, /r\.status = 'active'/);
+        assert.match(sql, /b\.status = 'active'/);
+        assert.deepEqual(params, ["firebase-cashier", restaurantId]);
+        return { rows: [{ authorized: true, branches: [branch] }] };
+    });
+    const res = response();
+    await controller.getDashboardBranches({ params: { id: restaurantId }, user: { uid: "firebase-cashier" } }, res, assert.fail);
+    assert.deepEqual(res.body, { success: true, branches: [branch] });
     assert.equal(query.mock.callCount(), 1);
 });
 

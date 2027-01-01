@@ -49,7 +49,7 @@ export const authorize = (...roles) => async (req, res, next) => {
                AND rm.status = 'active'
                AND rm.role = ANY($3::varchar[])
                AND (
-                    (rm.role = 'admin' AND rm.branch_id IS NULL)
+                    (rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
                     OR (rm.role = 'manager' AND rm.branch_id = b.id)
                     OR (rm.role NOT IN ('admin', 'manager')
                         AND (rm.branch_id IS NULL OR rm.branch_id = b.id))

@@ -1,11 +1,12 @@
 import { Router } from "express";
 import { authenticate } from "../../middleware/authenticate.js";
 import {
-    getAllBranchPaymentOrders, getPendingPaymentOrders, postConfirmPayment, postPayment,
+    getAllBranchPaymentOrders, getPendingPaymentOrders, getSharedAbaQr, postConfirmPayment, postPayment,
     postRefundPayment, postRejectPayment
 } from "./payment.controller.js";
 
 const router = Router();
+router.get("/aba-qr", getSharedAbaQr);
 router.post("/orders/:orderId", authenticate, postPayment);
 router.get("/branch/:branchId/pending-orders", authenticate, getPendingPaymentOrders);
 router.get("/branch/:branchId/orders", authenticate, getAllBranchPaymentOrders);

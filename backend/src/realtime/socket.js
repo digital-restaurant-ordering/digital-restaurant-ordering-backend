@@ -1,8 +1,10 @@
 import pool from "../config/database.js";
 import { auth } from "../config/firebase-admin.js";
+import { isLocalTokenRevoked, verifyToken } from "../modules/users/password-auth.js";
+import { authorizeBranchJoin, authorizeOrderJoin } from "./room-access.js";
+export { authorizeBranchJoin, authorizeOrderJoin, disconnectUserSockets, emitAuthorizedRoom } from "./room-access.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const BRANCH_STREAM_ROLES = ["admin", "manager", "cook", "server", "cashier"];
 
 function ackReply(acknowledge) {
     return typeof acknowledge === "function" ? acknowledge : () => { };
@@ -16,7 +18,15 @@ export function createSocketAuthMiddleware({ authClient = auth } = {}) {
         }
 
         try {
-            const decodedToken = await authClient.verifyIdToken(token, true);
+            let decodedToken;
+            try {
+                decodedToken = verifyToken(token);
+                if (await isLocalTokenRevoked(decodedToken.uid, decodedToken.tokenVersion)) {
+                    return next(new Error("Invalid or expired authentication token."));
+                }
+            } catch {
+                decodedToken = await authClient.verifyIdToken(token, true);
+            }
             socket.data.user = {
                 uid: decodedToken.uid,
                 email: decodedToken.email || null,
@@ -29,41 +39,6 @@ export function createSocketAuthMiddleware({ authClient = auth } = {}) {
             return next(new Error("Invalid or expired authentication token."));
         }
     };
-}
-
-export async function authorizeBranchJoin(firebaseUid, branchId, restaurantId = null, dbPool = pool) {
-    const { rows } = await dbPool.query(
-        `SELECT rm.id, rm.role, rm.restaurant_id, b.id AS branch_id
-         FROM restaurant_memberships rm
-         JOIN users u ON u.id = rm.user_id
-         JOIN branches b ON b.restaurant_id = rm.restaurant_id
-         JOIN restaurants r ON r.id = b.restaurant_id
-         WHERE u.firebase_uid = $1
-           AND b.id = $2
-           AND b.status = 'active'
-           AND r.status = 'active'
-           AND rm.status = 'active'
-           AND ($3::uuid IS NULL OR b.restaurant_id = $3)
-           AND (
-                (rm.role = 'admin' AND rm.branch_id IS NULL)
-                OR (rm.role = ANY($4::varchar[]) AND rm.branch_id = b.id)
-           )
-         LIMIT 1`,
-        [firebaseUid, branchId, restaurantId, BRANCH_STREAM_ROLES.filter((role) => role !== "admin")]
-    );
-    return rows[0] ?? null;
-}
-
-export async function authorizeOrderJoin(firebaseUid, orderId, dbPool = pool) {
-    const { rows } = await dbPool.query(
-        `SELECT o.id
-         FROM orders o
-         JOIN users u ON u.id = o.user_id
-         WHERE o.id = $1 AND u.firebase_uid = $2
-         LIMIT 1`,
-        [orderId, firebaseUid]
-    );
-    return rows[0] ?? null;
 }
 
 export function registerSocketHandlers(io, { dbPool = pool } = {}) {

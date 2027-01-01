@@ -1,12 +1,13 @@
 
 import pool from "../../config/database.js";
 
-// Create or synchronize a Firebase user with PostgreSQL.
-export const syncUser = async (firebaseUser) => {
-    const { uid, email, name } = firebaseUser;
+// Create or synchronize an authenticated identity with PostgreSQL. Both Firebase
+// tokens and local-password tokens resolve to the same users.firebase_uid value.
+export const syncUser = async (authenticatedUser) => {
+    const { uid, email, name } = authenticatedUser;
 
     if (!uid) {
-        throw new Error("Firebase UID is required.");
+        throw new Error("Authenticated user ID is required.");
     }
 
     const result = await pool.query(
@@ -41,7 +42,7 @@ export const syncUser = async (firebaseUser) => {
     return result.rows[0];
 };
 
-// Find a user using their Firebase UID.
+// Find a user using the subject verified by authentication middleware.
 export const getUserByFirebaseUid = async (uid) => {
     const result = await pool.query(
         `
@@ -62,17 +63,19 @@ export const getUserByFirebaseUid = async (uid) => {
     return result.rows[0] || null;
 };
 
-// Return the authenticated user's active, currently usable memberships.
-// A null branch_id represents a restaurant-wide membership; a non-null value
-// is returned only while that branch and its restaurant are active.
-export const getActiveMembershipsByUserId = async (userId) => {
+// Return every membership for the authenticated user, including inactive
+// memberships and memberships scoped to inactive branches/restaurants. Callers
+// need the current statuses for display; authorization checks enforce access.
+export const getMembershipsByUserId = async (userId) => {
     const result = await pool.query(
         `SELECT
             rm.id,
             rm.restaurant_id,
             r.name AS restaurant_name,
+            r.status AS restaurant_status,
             rm.branch_id,
             b.name AS branch_name,
+            b.status AS branch_status,
             rm.role,
             rm.status
          FROM restaurant_memberships rm
@@ -80,11 +83,7 @@ export const getActiveMembershipsByUserId = async (userId) => {
          LEFT JOIN branches b
            ON b.id = rm.branch_id
           AND b.restaurant_id = rm.restaurant_id
-          AND b.status = 'active'
          WHERE rm.user_id = $1
-           AND rm.status = 'active'
-           AND r.status = 'active'
-           AND (rm.branch_id IS NULL OR b.id IS NOT NULL)
          ORDER BY r.name, b.name NULLS FIRST, rm.role, rm.id`,
         [userId]
     );

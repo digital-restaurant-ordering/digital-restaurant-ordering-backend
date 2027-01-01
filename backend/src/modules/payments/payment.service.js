@@ -1,4 +1,5 @@
 import pool from "../../config/database.js";
+import { getSharedAbaQrConfig } from "../../config/platform-payment.js";
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
@@ -27,10 +28,11 @@ async function withTransaction(work) {
 async function lockOrder(client, orderId) {
     const { rows } = await client.query(
         `SELECT o.id, o.branch_id, o.user_id, o.status, o.total, o.currency,
-                r.id AS restaurant_id, b.aba_qr_image_url, b.aba_account_name,
-                b.status AS branch_status, r.status AS restaurant_status
+                owner.firebase_uid AS order_owner_firebase_uid,
+                r.id AS restaurant_id, b.status AS branch_status, r.status AS restaurant_status
          FROM orders o JOIN branches b ON b.id = o.branch_id
          JOIN restaurants r ON r.id = b.restaurant_id
+         JOIN users owner ON owner.id = o.user_id
          WHERE o.id = $1 FOR UPDATE OF o, b, r`, [orderId]);
     if (!rows[0]) throw httpError(404, "Order not found.");
     if (rows[0].branch_status !== "active" || rows[0].restaurant_status !== "active") {
@@ -47,7 +49,7 @@ async function getActor(client, firebaseUid, order) {
                  FROM restaurant_memberships rm
                  WHERE rm.user_id = u.id AND rm.restaurant_id = $3
                    AND rm.status = 'active'
-                   AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+                   AND ((rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = $4))
                      OR (rm.role IN ('manager', 'cashier') AND rm.branch_id = $4))
                  ORDER BY CASE WHEN rm.role = 'admin' THEN 0 ELSE 1 END
                  LIMIT 1) AS staff_role
@@ -60,6 +62,15 @@ async function requireActor(client, firebaseUid, order, allowedStaffRoles, allow
     const actor = await getActor(client, firebaseUid, order);
     if (!actor || !(allowCustomer && actor.is_customer)
         && !allowedStaffRoles.includes(actor.staff_role)) {
+        // TEMPORARY: remove after payment identity diagnosis.
+        console.warn("[payment-identity-diagnostic] authorization-denied", {
+            orderId: order.id,
+            firebaseUid,
+            databaseUserId: actor?.user_id ?? null,
+            orderUserId: order.user_id,
+            orderOwnerFirebaseUid: order.order_owner_firebase_uid,
+            ownerMatch: actor?.is_customer === true
+        });
         throw httpError(403, "Active order owner or authorized branch payment staff is required.");
     }
     return actor;
@@ -81,6 +92,8 @@ function paymentRecord(row) {
         refund_reason: row.refund_reason ?? null,
         refunded_by: row.refunded_by ?? null,
         refunded_at: row.refunded_at ?? null,
+        refund_amount: row.status === "refunded" ? row.amount : null,
+        refund_processing: row.status === "refunded" ? "manual" : null,
         created_at: row.created_at
     };
 }
@@ -107,15 +120,14 @@ async function orderSnapshot(client, order) {
     return { ...order, items };
 }
 
-export async function recordPayment({ firebaseUid, orderId, paymentMethod }) {
+export async function recordPayment({ firebaseUid, orderId, paymentMethod, transactionReference = null }) {
     return withTransaction(async (client) => {
         const order = await lockOrder(client, orderId);
         await requireActor(client, firebaseUid, order,
             ["admin", "manager", "cashier"], true);
         if (order.status !== "placed") throw httpError(409, "Payment can only be recorded while an order is awaiting payment.");
-        if (["aba_qr", "qr_payment"].includes(paymentMethod)
-            && (!order.aba_qr_image_url || !order.aba_account_name)) {
-            throw httpError(409, "ABA QR payment is not configured for this branch.");
+        if (["aba_qr", "qr_payment"].includes(paymentMethod) && !getSharedAbaQrConfig()) {
+            throw httpError(409, "Shared ABA QR payment is not configured by the platform.");
         }
         const { rows: existing } = await client.query(
             `SELECT * FROM payments WHERE order_id = $1 AND status IN ('pending', 'paid')
@@ -124,15 +136,26 @@ export async function recordPayment({ firebaseUid, orderId, paymentMethod }) {
             if (existing[0].payment_method !== paymentMethod) {
                 throw httpError(409, "A payment attempt already exists with a different method.");
             }
+            if (existing[0].status === "pending" && transactionReference) {
+                const { rows } = await client.query(
+                    `UPDATE payments SET transaction_reference = $2
+                     WHERE id = $1 AND status = 'pending'
+                     RETURNING id, order_id, amount, currency, payment_method, status,
+                               transaction_reference, verification_method, verification_note, verified_by,
+                               paid_at, refund_reason, refunded_by, refunded_at, created_at`,
+                    [existing[0].id, transactionReference]);
+                if (rows[0]) return paymentRecord(rows[0]);
+                throw httpError(409, "Payment state changed; reload and try again.");
+            }
             return paymentRecord(existing[0]);
         }
         const { rows } = await client.query(
-            `INSERT INTO payments (order_id, amount, currency, payment_method, status)
-             VALUES ($1, $2, $3, $4, 'pending')
+            `INSERT INTO payments (order_id, amount, currency, payment_method, status, transaction_reference)
+             VALUES ($1, $2, $3, $4, 'pending', $5)
              RETURNING id, order_id, amount, currency, payment_method, status,
                        transaction_reference, verification_method, verification_note, verified_by,
                        paid_at, refund_reason, refunded_by, refunded_at, created_at`,
-            [order.id, order.total, order.currency, paymentMethod]);
+            [order.id, order.total, order.currency, paymentMethod, transactionReference]);
         return paymentRecord(rows[0]);
     });
 }
@@ -224,6 +247,15 @@ export async function refundPayment({ firebaseUid, paymentId, reason }) {
         const actor = await requireActor(client, firebaseUid, order, ["admin", "manager"]);
         if (payment.status === "refunded") return { payment: paymentRecord(payment), order, already_refunded: true };
         if (payment.status !== "paid") throw httpError(409, "Only a paid payment can be refunded.");
+        if (order.status === "placed" || order.status === "refunded") {
+            throw httpError(409, "The order is not in a refundable state.");
+        }
+        const { rows: priorRefunds } = await client.query(
+            "SELECT id FROM payments WHERE order_id = $1 AND status = 'refunded' FOR UPDATE",
+            [order.id]);
+        if (priorRefunds.length) throw httpError(409, "This order already has a refunded payment.");
+        // Refunds are processed outside this API through ABA Mobile or the cash-handling process.
+        // This transaction records the manual refund; it never calls a payment provider.
         const { rows } = await client.query(
             `UPDATE payments SET status = 'refunded', refund_reason = $2,
                     refunded_by = $3, refunded_at = NOW()
@@ -235,14 +267,13 @@ export async function refundPayment({ firebaseUid, paymentId, reason }) {
         if (!rows[0]) throw httpError(409, "Payment state changed; reload and try again.");
         const { rows: orderRows } = await client.query(
             `UPDATE orders SET status = 'refunded', updated_at = NOW()
-             WHERE id = $1 AND status <> 'refunded'
+             WHERE id = $1 AND status IN ('accepted', 'preparing', 'ready', 'completed', 'canceled')
              RETURNING id, branch_id, order_number, order_type, status, currency, total, updated_at`, [order.id]);
-        if (orderRows[0]) {
-            await client.query(
-                "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, 'refunded', $3)",
-                [order.id, actor.user_id, reason]);
-        }
-        return { payment: paymentRecord(rows[0]), order: orderRows[0] ?? { ...order, status: "refunded" }, already_refunded: false };
+        if (!orderRows[0]) throw httpError(409, "Order state changed; reload and try again.");
+        await client.query(
+            "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, 'refunded', $3)",
+            [order.id, actor.user_id, `Manual refund recorded; processed outside the backend. Reason: ${reason}`]);
+        return { payment: paymentRecord(rows[0]), order: orderRows[0], already_refunded: false };
     });
 }
 
@@ -251,7 +282,7 @@ export async function listBranchPaymentOrders({ firebaseUid, branchId, limit, of
         `SELECT b.id, b.restaurant_id, b.name, u.id AS user_id, rm.role
          FROM branches b JOIN restaurants r ON r.id = b.restaurant_id AND r.status = 'active'
          JOIN restaurant_memberships rm ON rm.restaurant_id = r.id AND rm.status = 'active'
-          AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+          AND ((rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
             OR (rm.role IN ('manager', 'cashier') AND rm.branch_id = b.id))
          JOIN users u ON u.id = rm.user_id AND u.firebase_uid = $1
          WHERE b.id = $2 AND b.status = 'active'
@@ -265,18 +296,26 @@ export async function listBranchPaymentOrders({ firebaseUid, branchId, limit, of
                     o.currency, o.total, o.created_at, u.full_name AS customer_name,
                     p.id AS payment_id, p.payment_method, p.status AS payment_status,
                     p.amount AS payment_amount, p.currency AS payment_currency,
-                    p.created_at AS payment_created_at
+                    p.transaction_reference, p.created_at AS payment_created_at
              FROM orders o JOIN users u ON u.id = o.user_id
              LEFT JOIN LATERAL (
-                 SELECT p.id, p.payment_method, p.status, p.amount, p.currency, p.created_at
+                 SELECT p.id, p.payment_method, p.status, p.amount, p.currency,
+                        p.transaction_reference, p.created_at
                  FROM payments p WHERE p.order_id = o.id
                  ORDER BY p.created_at DESC, p.id DESC LIMIT 1
              ) p ON TRUE
-             WHERE o.branch_id = $1 AND ($4::boolean = FALSE OR o.status = 'placed')
+             WHERE o.branch_id = $1
+               AND ($4::boolean = FALSE OR (o.status = 'placed' AND p.status = 'pending'))
              ORDER BY o.created_at DESC, o.id DESC LIMIT $2 OFFSET $3`,
             [branchId, limit, offset, pendingOnly]),
         pool.query(
-            "SELECT COUNT(*)::int AS total FROM orders WHERE branch_id = $1 AND ($2::boolean = FALSE OR status = 'placed')",
+            `SELECT COUNT(*)::int AS total FROM orders o
+             LEFT JOIN LATERAL (
+                 SELECT p.status FROM payments p WHERE p.order_id = o.id
+                 ORDER BY p.created_at DESC, p.id DESC LIMIT 1
+             ) p ON TRUE
+             WHERE o.branch_id = $1
+               AND ($2::boolean = FALSE OR (o.status = 'placed' AND p.status = 'pending'))`,
             [branchId, pendingOnly])
     ]);
     return { branch: { id: branch.id, restaurant_id: branch.restaurant_id, name: branch.name },

@@ -1,4 +1,5 @@
 import { createStaffMembership, deactivateStaffMembership, listRestaurantStaff, STAFF_ROLES, updateStaffMembership } from "./staff.service.js";
+import { disconnectUserSockets } from "../../realtime/room-access.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -6,6 +7,15 @@ const objectBody = (body) => body && typeof body === "object" && !Array.isArray(
 
 function validateRole(role) {
     return typeof role === "string" && STAFF_ROLES.has(role);
+}
+
+async function respondWithStaff(req, res, staff) {
+    const { firebase_uid: firebaseUid, ...publicStaff } = staff;
+    if (publicStaff.status === "inactive") {
+        if (!firebaseUid) throw new Error("Cannot revoke realtime access without the staff Firebase UID.");
+        await disconnectUserSockets(req.app?.get("io"), firebaseUid);
+    }
+    return res.json({ success: true, staff: publicStaff });
 }
 
 export async function getStaff(req, res, next) {
@@ -25,7 +35,6 @@ export async function postStaff(req, res, next) {
     if (!validateRole(body.role)) return fail(res, 400, "role must be admin, manager, cashier, server, cook, or driver.");
     const branchId = body.branch_id ?? null;
     if (branchId !== null && !UUID.test(branchId)) return fail(res, 400, "branch_id must be a valid UUID or null.");
-    if (body.role === "admin" && branchId !== null) return fail(res, 400, "Admin memberships must be restaurant-wide with branch_id null.");
     if (body.role !== "admin" && branchId === null) return fail(res, 400, "A branch_id is required for non-Admin staff.");
     try {
         const staff = await createStaffMembership({ firebaseUid: req.user.uid, restaurantId, email, role: body.role, branchId });
@@ -54,7 +63,7 @@ export async function patchStaff(req, res, next) {
     if (!Object.keys(changes).length) return fail(res, 400, "Provide role, branch_id, or status to update.");
     try {
         const staff = await updateStaffMembership({ firebaseUid: req.user.uid, restaurantId, membershipId, changes });
-        return staff ? res.json({ success: true, staff }) : fail(res, 404, "Staff membership not found.");
+        return staff ? await respondWithStaff(req, res, staff) : fail(res, 404, "Staff membership not found.");
     } catch (error) { return next(error); }
 }
 
@@ -63,6 +72,6 @@ export async function deleteStaff(req, res, next) {
     if (!UUID.test(restaurantId ?? "") || !UUID.test(membershipId ?? "")) return fail(res, 400, "Valid restaurant and membership ids are required.");
     try {
         const staff = await deactivateStaffMembership({ firebaseUid: req.user.uid, restaurantId, membershipId });
-        return staff ? res.json({ success: true, staff }) : fail(res, 404, "Staff membership not found.");
+        return staff ? await respondWithStaff(req, res, staff) : fail(res, 404, "Staff membership not found.");
     } catch (error) { return next(error); }
 }

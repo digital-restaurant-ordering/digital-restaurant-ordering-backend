@@ -26,8 +26,7 @@ export async function getRestaurant(id) {
 
 export async function listPublicBranches(restaurantId) {
     const { rows } = await pool.query(
-        `SELECT b.id, b.restaurant_id, b.name, b.address,
-                b.aba_qr_image_url, b.aba_account_name
+        `SELECT b.id, b.restaurant_id, b.name, b.address
          FROM restaurants r
          LEFT JOIN branches b ON b.restaurant_id = r.id AND b.status = 'active'
          WHERE r.id = $1 AND r.status = 'active'
@@ -38,8 +37,7 @@ export async function listPublicBranches(restaurantId) {
     return rows.filter((branch) => branch.id !== null);
 }
 
-// Return only branches covered by an active restaurant-wide Admin or an
-// active branch-specific Manager membership for this Firebase identity.
+// Return active branches covered by Admin/Manager scope or assigned cashier scope.
 export async function listDashboardBranches(restaurantId, firebaseUid) {
     const { rows } = await pool.query(
         `WITH eligible_memberships AS (
@@ -50,14 +48,14 @@ export async function listDashboardBranches(restaurantId, firebaseUid) {
              WHERE u.firebase_uid = $1 AND rm.restaurant_id = $2
                AND rm.status = 'active'
                AND (
-                    (rm.role = 'admin' AND rm.branch_id IS NULL)
-                    OR (rm.role = 'manager' AND rm.branch_id IS NOT NULL)
+                    (rm.role = 'admin')
+                    OR (rm.role IN ('manager', 'cashier') AND rm.branch_id IS NOT NULL)
                )
          )
          SELECT EXISTS (
                     SELECT 1 FROM eligible_memberships em
                     WHERE (em.role = 'admin' AND em.branch_id IS NULL)
-                       OR (em.role = 'manager' AND EXISTS (
+                       OR (em.role IN ('admin', 'manager', 'cashier') AND EXISTS (
                             SELECT 1 FROM branches assigned_branch
                             WHERE assigned_branch.id = em.branch_id
                               AND assigned_branch.restaurant_id = $2
@@ -75,7 +73,7 @@ export async function listDashboardBranches(restaurantId, firebaseUid) {
                       AND EXISTS (
                           SELECT 1 FROM eligible_memberships em
                           WHERE (em.role = 'admin' AND em.branch_id IS NULL)
-                             OR (em.role = 'manager' AND em.branch_id = b.id)
+                             OR (em.role IN ('admin', 'manager', 'cashier') AND em.branch_id = b.id)
                       )
                 ), '[]'::json) AS branches`,
         [firebaseUid, restaurantId]

@@ -7,15 +7,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 const bodyObject = (body) => body && typeof body === "object" && !Array.isArray(body);
 
-function validImageReference(value) {
-    if (typeof value !== "string" || !value) return true;
-    if (value.startsWith("/") && !value.startsWith("//")) return true;
-    try { return new URL(value).protocol === "https:"; }
-    catch { return false; }
-}
-
 function validBranchBody(body, partial = false) {
     const changes = {};
+    if (Object.hasOwn(body, "aba_qr_image_url") || Object.hasOwn(body, "aba_account_name")) {
+        return { error: "ABA QR settings are platform-managed and cannot be changed through branch APIs." };
+    }
     const required = (field, value) => !partial && (value === undefined || value === null);
     for (const field of ["name", "address"]) {
         const value = body[field];
@@ -31,13 +27,6 @@ function validBranchBody(body, partial = false) {
     if (body.status !== undefined) {
         if (!["active", "inactive"].includes(body.status)) return { error: "status must be active or inactive." };
         changes.status = body.status;
-    }
-    for (const [field, key] of [["aba_qr_image_url", "abaQrImageUrl"], ["aba_account_name", "abaAccountName"]]) {
-        const value = body[field];
-        const max = field === "aba_qr_image_url" ? 2048 : 150;
-        if (value !== undefined && value !== null && (typeof value !== "string" || value.length > max)) return { error: `${field} must be a string of at most ${max} characters or null.` };
-        if (field === "aba_qr_image_url" && value && !validImageReference(value)) return { error: "aba_qr_image_url must be an HTTPS URL or a root-relative image path." };
-        if (value !== undefined) changes[key] = value?.trim() || null;
     }
     return { changes };
 }

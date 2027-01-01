@@ -8,7 +8,7 @@ process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:1/test";
 process.env.FIREBASE_PROJECT_ID ??= "socket-authorization-tests";
 process.env.DOTENV_CONFIG_PATH = "NUL";
 
-const { createSocketAuthMiddleware, registerSocketHandlers } = await import("../../src/realtime/socket.js");
+const { createSocketAuthMiddleware, disconnectUserSockets, emitAuthorizedRoom, registerSocketHandlers } = await import("../../src/realtime/socket.js");
 
 const REST_A = "10000000-0000-4000-8000-000000000001";
 const REST_B = "10000000-0000-4000-8000-000000000002";
@@ -20,6 +20,7 @@ const ORDER_CUST_2 = "e0000000-0000-4000-8000-000000000002";
 
 const USERS = new Map([
     ["uid-admin-a", { id: "u-admin-a", firebase_uid: "uid-admin-a" }],
+    ["uid-admin-a1", { id: "u-admin-a1", firebase_uid: "uid-admin-a1" }],
     ["uid-manager-a1", { id: "u-manager-a1", firebase_uid: "uid-manager-a1" }],
     ["uid-manager-multi", { id: "u-manager-multi", firebase_uid: "uid-manager-multi" }],
     ["uid-manager-null", { id: "u-manager-null", firebase_uid: "uid-manager-null" }],
@@ -45,6 +46,7 @@ const BRANCHES = new Map([
 
 const MEMBERSHIPS = [
     { id: "m1", user_id: "u-admin-a", restaurant_id: REST_A, branch_id: null, role: "admin", status: "active" },
+    { id: "m1a", user_id: "u-admin-a1", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "admin", status: "active" },
     { id: "m2", user_id: "u-manager-a1", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "manager", status: "active" },
     { id: "m3", user_id: "u-manager-multi", restaurant_id: REST_A, branch_id: BRANCH_A1, role: "manager", status: "active" },
     { id: "m4", user_id: "u-manager-multi", restaurant_id: REST_A, branch_id: BRANCH_A2, role: "manager", status: "active" },
@@ -65,12 +67,24 @@ const ORDERS = new Map([
 const mockDbPool = {
     async query(sql, params) {
         if (sql.includes("FROM restaurant_memberships rm")) {
-            assert.match(sql, /rm\.role = 'admin' AND rm\.branch_id IS NULL/);
-            assert.match(sql, /rm\.role = ANY\(\$4::varchar\[\]\) AND rm\.branch_id = b\.id/);
+            assert.match(sql, /rm\.role = 'admin' AND \(rm\.branch_id IS NULL OR rm\.branch_id = b\.id\)/);
+            assert.match(sql, /rm\.role = ANY\(\$[34]::varchar\[\]\) AND rm\.branch_id = b\.id/);
             assert.match(sql, /rm\.status = 'active'/);
             assert.match(sql, /b\.status = 'active'/);
             assert.match(sql, /r\.status = 'active'/);
 
+            if (sql.includes("ANY($1::text[])")) {
+                const [uids, branchId, staffRoles] = params;
+                return { rows: uids.filter((firebaseUid) => {
+                    const user = USERS.get(firebaseUid);
+                    const branch = BRANCHES.get(branchId);
+                    const restaurant = branch ? RESTAURANTS.get(branch.restaurant_id) : null;
+                    return !!user && branch?.status === "active" && restaurant?.status === "active" && MEMBERSHIPS.some((rm) =>
+                        rm.user_id === user.id && rm.restaurant_id === branch.restaurant_id && rm.status === "active" &&
+                        ((rm.role === "admin" && (rm.branch_id === null || rm.branch_id === branch.id)) || (staffRoles.includes(rm.role) && rm.branch_id === branch.id))
+                    );
+                }).map((uid) => ({ uid })) };
+            }
             const [firebaseUid, branchId, restaurantId, staffRoles] = params;
             const user = USERS.get(firebaseUid);
             const branch = BRANCHES.get(branchId);
@@ -87,7 +101,7 @@ const mockDbPool = {
                 && rm.restaurant_id === branch.restaurant_id
                 && rm.status === "active"
                 && (
-                    (rm.role === "admin" && rm.branch_id === null)
+                    (rm.role === "admin" && (rm.branch_id === null || rm.branch_id === branch.id))
                     || (staffRoles.includes(rm.role) && rm.branch_id === branch.id)
                 )
             );
@@ -97,6 +111,10 @@ const mockDbPool = {
         }
 
         if (sql.includes("FROM orders o")) {
+            if (sql.includes("ANY($1::text[])")) {
+                const [uids, orderId] = params;
+                return { rows: uids.filter((uid) => ORDERS.get(orderId)?.user_id === USERS.get(uid)?.id).map((uid) => ({ uid })) };
+            }
             const [orderId, firebaseUid] = params;
             const user = USERS.get(firebaseUid);
             const order = ORDERS.get(orderId);
@@ -186,6 +204,20 @@ test("2. Admin cannot join another restaurant's branch", async () => {
         const res = await emitAck(client, "branch:join", { branchId: BRANCH_B1 });
         assert.equal(res.success, false);
         assert.equal(server.io.sockets.adapter.rooms.has(`branch:${BRANCH_B1}`), false);
+    } finally {
+        client.disconnect();
+        await server.close();
+    }
+});
+
+test("Branch-scoped Admin joins only the assigned branch", async () => {
+    const server = await startTestServer();
+    const client = await connectClient(server.url, "uid-admin-a1");
+    try {
+        const allowed = await emitAck(client, "branch:join", { branchId: BRANCH_A1 });
+        const denied = await emitAck(client, "branch:join", { branchId: BRANCH_A2 });
+        assert.equal(allowed.success, true);
+        assert.equal(denied.success, false);
     } finally {
         client.disconnect();
         await server.close();
@@ -391,6 +423,122 @@ test("branch:leave and order:leave remove room membership cleanly", async () => 
     } finally {
         adminClient.disconnect();
         custClient.disconnect();
+        await server.close();
+    }
+});
+
+test("joined branch sockets lose access after restaurant, branch, or membership revocation", async () => {
+    const scenarios = [
+        ["uid-admin-a", "restaurant", REST_A],
+        ["uid-manager-a1", "branch", BRANCH_A1],
+        ["uid-admin-a1", "membership", "m1a"],
+        ["uid-manager-a1", "membership", "m2"],
+        ["uid-cook-a1", "membership", "m7"]
+    ];
+    for (const [uid, revokeType, target] of scenarios) {
+        const server = await startTestServer();
+        const client = await connectClient(server.url, uid);
+        try {
+            assert.equal((await emitAck(client, "branch:join", { branchId: BRANCH_A1 })).success, true);
+            if (revokeType === "restaurant") RESTAURANTS.get(target).status = "suspended";
+            else if (revokeType === "branch") BRANCHES.get(target).status = "inactive";
+            else MEMBERSHIPS.find((membership) => membership.id === target).status = "inactive";
+            await emitAuthorizedRoom(server.io, `branch:${BRANCH_A1}`, "protected:test", { secret: true }, mockDbPool);
+            assert.equal(server.io.sockets.adapter.rooms.get(`branch:${BRANCH_A1}`)?.has(client.id) ?? false, false);
+        } finally {
+            RESTAURANTS.get(REST_A).status = "active";
+            BRANCHES.get(BRANCH_A1).status = "active";
+            for (const membership of MEMBERSHIPS) membership.status = "active";
+            client.disconnect();
+            await server.close();
+        }
+    }
+});
+
+test("joined order sockets are removed after order ownership is revoked", async () => {
+    const server = await startTestServer();
+    const client = await connectClient(server.url, "uid-customer-1");
+    try {
+        assert.equal((await emitAck(client, "order:join", { orderId: ORDER_CUST_1 })).success, true);
+        ORDERS.get(ORDER_CUST_1).user_id = "u-customer-2";
+        await emitAuthorizedRoom(server.io, `order:${ORDER_CUST_1}`, "protected:test", {}, mockDbPool);
+        assert.equal(server.io.sockets.adapter.rooms.get(`order:${ORDER_CUST_1}`)?.has(client.id) ?? false, false);
+    } finally {
+        ORDERS.get(ORDER_CUST_1).user_id = "u-customer-1";
+        client.disconnect();
+        await server.close();
+    }
+});
+
+test("payment rejection notifications reach the affected branch and customer order room only", async () => {
+    const server = await startTestServer();
+    const cashier = await connectClient(server.url, "uid-cashier-a1");
+    const unrelatedManager = await connectClient(server.url, "uid-manager-multi");
+    const customer = await connectClient(server.url, "uid-customer-1");
+    try {
+        assert.equal((await emitAck(cashier, "branch:join", { branchId: BRANCH_A1 })).success, true);
+        assert.equal((await emitAck(unrelatedManager, "branch:join", { branchId: BRANCH_A2 })).success, true);
+        assert.equal((await emitAck(customer, "order:join", { orderId: ORDER_CUST_1 })).success, true);
+
+        const paymentPayload = {
+            order_id: ORDER_CUST_1,
+            branch_id: BRANCH_A1,
+            payment_id: "p-rejected",
+            payment_status: "failed"
+        };
+        const cashierEvent = new Promise((resolve) => cashier.once("payment:status_updated", resolve));
+        const unrelatedEvent = new Promise((resolve) => {
+            unrelatedManager.once("payment:status_updated", resolve);
+        });
+        const customerEvent = new Promise((resolve) => customer.once("payment:status_updated", resolve));
+
+        await emitAuthorizedRoom(server.io, `branch:${BRANCH_A1}`, "payment:status_updated", paymentPayload, mockDbPool);
+        await emitAuthorizedRoom(server.io, `order:${ORDER_CUST_1}`, "payment:status_updated", paymentPayload, mockDbPool);
+
+        assert.deepEqual(await cashierEvent, paymentPayload);
+        assert.deepEqual(await customerEvent, paymentPayload);
+        let unrelatedReceived = false;
+        await Promise.race([
+            unrelatedEvent.then(() => { unrelatedReceived = true; }),
+            new Promise((resolve) => setTimeout(resolve, 25))
+        ]);
+        assert.equal(unrelatedReceived, false);
+    } finally {
+        cashier.disconnect();
+        unrelatedManager.disconnect();
+        customer.disconnect();
+        await server.close();
+    }
+});
+
+test("disconnectUserSockets closes every session for the deactivated user only", async () => {
+    const disconnected = [];
+    const sockets = [
+        { data: { user: { uid: "revoked-user" } }, disconnect: (close) => disconnected.push(["revoked-user", close]) },
+        { data: { user: { uid: "other-user" } }, disconnect: (close) => disconnected.push(["other-user", close]) },
+        { data: { user: { uid: "revoked-user" } }, disconnect: (close) => disconnected.push(["revoked-user", close]) },
+    ];
+    const io = {
+        of(namespace) {
+            assert.equal(namespace, "/");
+            return { fetchSockets: async () => sockets };
+        },
+    };
+
+    assert.equal(await disconnectUserSockets(io, "revoked-user"), 2);
+    assert.deepEqual(disconnected, [["revoked-user", true], ["revoked-user", true]]);
+});
+
+test("disconnectUserSockets immediately closes a live user's Socket.IO session", async () => {
+    const server = await startTestServer();
+    const client = await connectClient(server.url, "uid-cook-a1");
+    try {
+        const closed = new Promise((resolve) => client.once("disconnect", resolve));
+        assert.equal(await disconnectUserSockets(server.io, "uid-cook-a1"), 1);
+        await closed;
+        assert.equal(client.connected, false);
+    } finally {
+        client.disconnect();
         await server.close();
     }
 });

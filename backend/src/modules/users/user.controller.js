@@ -2,9 +2,36 @@
 import {
     syncUser,
     getUserByFirebaseUid,
-    getActiveMembershipsByUserId,
+    getMembershipsByUserId,
     updateUserProfile
 } from "./user.service.js";
+import { revokeLocalTokens, setPasswordForExistingUser } from "./password-auth.js";
+
+export const logout = async (req, res, next) => {
+    try {
+        await revokeLocalTokens(req.user.uid);
+        return res.status(200).json({ success: true, message: "Signed out successfully." });
+    } catch (error) { return next(error); }
+};
+
+// POST /api/v1/users/me/set-password
+export const setMyPassword = async (req, res) => {
+    if (req.user?.authProvider !== "firebase") {
+        return res.status(403).json({ success: false, message: "A valid Firebase sign-in is required to set a local password." });
+    }
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) {
+        return res.status(400).json({ success: false, message: "Request body must be a JSON object." });
+    }
+    try {
+        await setPasswordForExistingUser(req.user.uid, body.password);
+        return res.status(200).json({ success: true, message: "Local password set successfully." });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+        console.error("Set local password error:", error.message);
+        return res.status(500).json({ success: false, message: "Could not set local password." });
+    }
+};
 
 // POST /api/v1/users/sync
 export const syncMyProfile = async (req, res) => {
@@ -64,7 +91,7 @@ export const getMyMemberships = async (req, res) => {
             });
         }
 
-        const memberships = await getActiveMembershipsByUserId(user.id);
+        const memberships = await getMembershipsByUserId(user.id);
 
         return res.status(200).json({
             success: true,

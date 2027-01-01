@@ -697,7 +697,6 @@ Responsible for:
 - Retrieving restaurant branches.
 - Updating branch information.
 - Managing branch availability.
-- Storing each branch's ABA QR image URL and account name.
 
 Authenticated endpoints:
 
@@ -706,7 +705,7 @@ Authenticated endpoints:
 | GET | `/tables/qr/:token` | Resolve an active table QR token to its restaurant, branch, table, and dine-in order context |
 | GET | `/restaurants/:restaurantId/branches` | List branches available to the Admin or assigned Manager |
 | POST | `/restaurants/:restaurantId/branches` | Create a branch (restaurant-wide Admin only) |
-| PATCH | `/branches/:id` | Update branch details and ABA information |
+| PATCH | `/branches/:id` | Update branch details (ABA settings are platform-managed) |
 | DELETE | `/branches/:id` | Deactivate a branch |
 | GET | `/branches/:branchId/tables` | List branch tables |
 | POST | `/branches/:branchId/tables` | Create a table in a branch |
@@ -813,10 +812,11 @@ Responsible for:
 - Recording transaction references.
 - Supporting refund records and payment history.
 
-Authenticated payment endpoints:
+Payment endpoints:
 
 | Method | Endpoint | Description |
 |---|---|---|
+| GET | `/payments/aba-qr` | Public read-only retrieval of the platform's shared ABA QR configuration |
 | POST | `/payments/orders/:orderId` | Record an ABA QR or cash payment attempt; repeated requests reuse the current attempt |
 | GET | `/payments/branch/:branchId/orders` | List branch orders for Admin, assigned Manager, or Cashier |
 | GET | `/payments/branch/:branchId/pending-orders` | List orders awaiting payment for the cashier screen |
@@ -824,7 +824,7 @@ Authenticated payment endpoints:
 | POST | `/payments/:paymentId/reject` | Reject a pending payment with a reason |
 | POST | `/payments/:paymentId/refund` | Record a full refund with a reason (Admin or assigned Manager) |
 
-Payment confirmation requires `verification_method: "merchant_app"` for ABA QR and `"cash_received"` for cash. ABA QR confirmation must be based on the branch account or merchant app; customer screenshots are not accepted as verification. Confirming the same payment again is idempotent. Unpaid orders do not emit branch `order:new` events and cannot transition to `accepted`.
+Payment confirmation requires `verification_method: "merchant_app"` for ABA QR and `"cash_received"` for cash. ABA QR confirmation must be based on the shared platform account in ABA Mobile; customer screenshots are not accepted as verification. Confirming the same payment again is idempotent. Unpaid orders do not emit branch `order:new` events and cannot transition to `accepted`.
 
 Supported methods:
 
@@ -1029,7 +1029,9 @@ Payment Paid
 Payment Recorded
 ```
 
-Cash and digital payments are supported. Actual digital gateway integration must be implemented and verified separately before accepting real online payments.
+Customers retrieve the platform's shared manual ABA QR through public `GET /api/v1/payments/aba-qr`. The temporary setup uses `PLATFORM_ABA_QR_IMAGE_URL` and `PLATFORM_ABA_ACCOUNT_NAME` in restricted deployment configuration. Both values must be set; the image URL must use HTTPS or a root-relative path. The endpoint is read-only, and branch APIs reject attempts to set ABA QR fields. Restaurant Admin and branch staff cannot change this shared configuration.
+
+Cash and ABA QR payments remain manually verified by permitted staff. ABA QR payments are never marked paid from a customer reference or screenshot, and no ABA provider API is called.
 
 ## 9.5 Inventory Workflow
 
@@ -1108,7 +1110,7 @@ It creates the application's 19 core tables, indexes, foreign keys, and constrai
 
 Future schema changes should be introduced through new migrations rather than modifying an already-applied migration without a controlled migration process.
 
-Apply `004_phase1_branch_setup.sql` after migrations 001-003 to add the ABA QR image URL and account name fields to branches.
+Apply `004_phase1_branch_setup.sql` after migrations 001-003 to add the legacy ABA QR fields to branches. Runtime customer payment display uses the platform-level deployment configuration described in section 9.4; branch-level QR values are not used or writable through the branch APIs.
 
 Apply `005_payments_and_refunds.sql` after migration 004 to add payment verification and refund audit fields.
 
@@ -1188,6 +1190,7 @@ The following names describe the expected configuration. Never commit actual cre
 | `PORT` | Backend server port |
 | `DATABASE_URL` | Neon PostgreSQL connection string |
 | `FIREBASE_PROJECT_ID` | Firebase project identifier |
+| `AUTH_TOKEN_SECRET` | Secret used to sign backend password-login tokens; use at least 32 random characters |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to Firebase service-account credentials |
 | `FRONTEND_URL` | Approved frontend origin or comma-separated origins (for example, `http://localhost:5173`) |
 | `NODE_ENV` | Runtime environment |
@@ -1471,3 +1474,9 @@ The current implementation includes the backend foundation, database connection,
 The remaining modules and advanced workflows should be marked complete only after implementation and testing.
 
 **The existing README, backend code, and PostgreSQL migration remain the source of truth for project-specific implementation decisions.**
+# Security controls
+
+- API limits are in-memory per process and use Express `req.ip`: general API traffic is limited to 600 requests per 15 minutes; registration and login are limited to 12 per 15 minutes; password setup is limited to 8 per 15 minutes. Exceeded requests return JSON HTTP 429 responses. These defaults are intended to allow normal restaurant traffic while constraining credential abuse.
+- Reverse proxy trust is disabled by default. When the API is behind a known proxy, set `TRUST_PROXY_HOPS` to the exact number of trusted proxy hops so Express can derive `req.ip` correctly. Do not set it to an arbitrary client-controlled value. Multiple application processes require a shared rate-limit store for a global limit; the current limiter is process-local.
+- Local password tokens are revoked on `POST /api/v1/users/me/logout`; logout revokes all local tokens for that account. Firebase tokens are not changed or revoked by this endpoint. Apply migration `008_local_token_revocation.sql` before deploying the code.
+- Protected Socket.IO room events re-check each room subscriber's current membership and branch/restaurant status before delivery, removing stale subscribers.

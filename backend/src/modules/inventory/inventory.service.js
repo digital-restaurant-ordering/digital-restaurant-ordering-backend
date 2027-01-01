@@ -31,7 +31,7 @@ async function requireBranchAccess(client, firebaseUid, branchId, roles) {
            ON rm.restaurant_id = b.restaurant_id
           AND rm.status = 'active'
           AND (
-                (rm.role = 'admin' AND rm.branch_id IS NULL)
+                (rm.role = 'admin' AND (rm.branch_id IS NULL OR rm.branch_id = b.id))
                 OR (rm.role = ANY($3::varchar[]) AND rm.role <> 'admin' AND rm.branch_id = b.id)
           )
          JOIN users u ON u.id = rm.user_id AND u.firebase_uid = $1

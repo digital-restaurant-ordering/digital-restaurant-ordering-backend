@@ -51,6 +51,23 @@ test("branch creation validates ABA metadata and creates no malformed payload", 
     assert.equal(connect.mock.callCount(), 0);
 });
 
+test("restaurant Admin branch APIs cannot set or update the platform shared ABA QR", async (t) => {
+    const connect = t.mock.method(pool, "connect", async () => assert.fail("unexpected connection"));
+    const createResponse = response();
+    await controller.postBranch({
+        params: { restaurantId }, user: { uid: "admin" },
+        body: { name: "Central", address: "1 Main Street", aba_qr_image_url: "https://example.test/qr.png", aba_account_name: "Cafe" }
+    }, createResponse, assert.fail);
+    assert.equal(createResponse.statusCode, 400);
+    assert.match(createResponse.body.message, /platform-managed/i);
+
+    const updateResponse = response();
+    await controller.patchBranch({ params: { id: branchId }, user: { uid: "admin" }, body: { aba_account_name: "Another account" } }, updateResponse, assert.fail);
+    assert.equal(updateResponse.statusCode, 400);
+    assert.match(updateResponse.body.message, /platform-managed/i);
+    assert.equal(connect.mock.callCount(), 0);
+});
+
 test("branch menu assignment validates prices and availability before database access", async (t) => {
     const connect = t.mock.method(pool, "connect", async () => assert.fail("unexpected connection"));
     const res = response();
