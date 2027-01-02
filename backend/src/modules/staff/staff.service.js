@@ -1,5 +1,6 @@
 import pool from "../../config/database.js";
 import { auth } from "../../config/firebase-admin.js";
+import { createNotification } from "../notifications/notification.service.js";
 
 const STAFF_ROLES = new Set(["admin", "manager", "cashier", "server", "cook", "driver"]);
 const VERIFIED_IDENTITY_ERROR = "Staff membership requires a verified Firebase identity matching this account email.";
@@ -141,8 +142,16 @@ export async function createStaffMembership({ firebaseUid, restaurantId, email, 
              RETURNING id AS membership_id, restaurant_id, branch_id, role, status, created_at`,
             [user.id, restaurantId, branchId, role]);
         if (role === "admin") await assertActiveAdminRemains(client, restaurantId);
+        const notification = await createNotification(client, {
+            userId: user.id, restaurantId, branchId, type: "staff.membership_added",
+            title: "Restaurant staff access added",
+            message: `You were added as ${role}${branchId ? " for a branch" : ""}.`,
+            data: { membership_id: rows[0].membership_id, role, branch_id: branchId },
+            eventKey: `membership:${rows[0].membership_id}:created`
+        });
         await client.query("COMMIT"); started = false;
-        return { ...rows[0], user_id: user.id, email: user.email, full_name: user.full_name };
+        return { ...rows[0], user_id: user.id, email: user.email, full_name: user.full_name,
+            firebase_uid: user.firebase_uid, notifications: notification ? [notification] : [] };
     } catch (error) {
         if (started) { try { await client.query("ROLLBACK"); } catch (rollbackError) { releaseError = rollbackError; } }
         throw error;
@@ -188,8 +197,20 @@ export async function updateStaffMembership({ firebaseUid, restaurantId, members
                     rm.role, rm.status, rm.created_at, u.id AS user_id, u.firebase_uid, u.email, u.full_name
              FROM restaurant_memberships rm JOIN users u ON u.id = rm.user_id
              LEFT JOIN branches b ON b.id = rm.branch_id WHERE rm.id = $1`, [membershipId]);
+        const changed = nextRole !== current.role || nextBranchId !== current.branch_id || nextStatus !== current.status;
+        const notifications = changed ? await (async () => {
+            const notification = await createNotification(client, {
+                userId: current.user_id, restaurantId, branchId: nextBranchId, type: "staff.membership_updated",
+                title: "Restaurant staff access updated",
+                message: nextStatus === "inactive" ? "Your restaurant staff access was deactivated."
+                    : `Your restaurant staff access is now ${nextRole}${nextBranchId ? " for an assigned branch" : ""}.`,
+                data: { membership_id: membershipId, role: nextRole, branch_id: nextBranchId, status: nextStatus },
+                eventKey: `membership:${membershipId}:state:${nextRole}:${nextBranchId ?? "restaurant"}:${nextStatus}`
+            });
+            return notification ? [notification] : [];
+        })() : [];
         await client.query("COMMIT"); started = false;
-        return rows[0];
+        return { ...rows[0], notifications };
     } catch (error) {
         if (started) { try { await client.query("ROLLBACK"); } catch (rollbackError) { releaseError = rollbackError; } }
         throw error;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:1/test";
+process.env.FIREBASE_PROJECT_ID ??= "test-project";
 process.env.DOTENV_CONFIG_PATH = "NUL";
 
 const [{ getBranchOrderById }, { default: pool }] = await Promise.all([

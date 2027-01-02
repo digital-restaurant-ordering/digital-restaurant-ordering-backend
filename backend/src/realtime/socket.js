@@ -10,7 +10,7 @@ function ackReply(acknowledge) {
     return typeof acknowledge === "function" ? acknowledge : () => { };
 }
 
-export function createSocketAuthMiddleware({ authClient = auth } = {}) {
+export function createSocketAuthMiddleware({ authClient = auth, dbPool = pool } = {}) {
     return async (socket, next) => {
         const token = socket.handshake?.auth?.token;
         if (typeof token !== "string" || !token.trim()) {
@@ -27,8 +27,10 @@ export function createSocketAuthMiddleware({ authClient = auth } = {}) {
             } catch {
                 decodedToken = await authClient.verifyIdToken(token, true);
             }
+            const { rows: userRows } = await dbPool.query("SELECT id FROM users WHERE firebase_uid = $1", [decodedToken.uid]);
             socket.data.user = {
                 uid: decodedToken.uid,
+                databaseUserId: userRows[0]?.id ?? null,
                 email: decodedToken.email || null,
                 emailVerified: decodedToken.email_verified || false,
                 name: decodedToken.name || null,
@@ -44,6 +46,7 @@ export function createSocketAuthMiddleware({ authClient = auth } = {}) {
 export function registerSocketHandlers(io, { dbPool = pool } = {}) {
     io.on("connection", (socket) => {
         console.log(`Realtime client connected: ${socket.id}`);
+        if (socket.data?.user?.databaseUserId) socket.join(`user:${socket.data.user.databaseUserId}`);
 
         socket.on("branch:join", async (data, acknowledge) => {
             const reply = ackReply(acknowledge);
@@ -143,4 +146,16 @@ export function registerSocketHandlers(io, { dbPool = pool } = {}) {
             console.log(`Realtime client disconnected: ${socket.id}`);
         });
     });
+}
+
+export async function emitUserNotifications(io, notifications) {
+    if (!io || !Array.isArray(notifications)) return 0;
+    let delivered = 0;
+    for (const notification of notifications) {
+        if (!notification?.id || !notification?.user_id) continue;
+        const { user_id: userId, ...payload } = notification;
+        io.to(`user:${userId}`).emit("notification:new", payload);
+        delivered += 1;
+    }
+    return delivered;
 }

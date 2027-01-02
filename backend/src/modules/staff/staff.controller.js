@@ -1,5 +1,6 @@
 import { createStaffMembership, deactivateStaffMembership, listRestaurantStaff, STAFF_ROLES, updateStaffMembership } from "./staff.service.js";
 import { disconnectUserSockets } from "../../realtime/room-access.js";
+import { emitUserNotifications } from "../../realtime/socket.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -10,11 +11,15 @@ function validateRole(role) {
 }
 
 async function respondWithStaff(req, res, staff) {
-    const { firebase_uid: firebaseUid, ...publicStaff } = staff;
+    const { firebase_uid: firebaseUid, notifications = [], ...publicStaff } = staff;
     if (publicStaff.status === "inactive") {
         if (!firebaseUid) throw new Error("Cannot revoke realtime access without the staff Firebase UID.");
         await disconnectUserSockets(req.app?.get("io"), firebaseUid);
     }
+    try {
+        const io = req.app?.get("io");
+        if (io) await emitUserNotifications(io, notifications);
+    } catch (error) { console.error("Socket.IO notification emit failed:", error?.message ?? error); }
     return res.json({ success: true, staff: publicStaff });
 }
 
@@ -38,7 +43,12 @@ export async function postStaff(req, res, next) {
     if (body.role !== "admin" && branchId === null) return fail(res, 400, "A branch_id is required for non-Admin staff.");
     try {
         const staff = await createStaffMembership({ firebaseUid: req.user.uid, restaurantId, email, role: body.role, branchId });
-        return res.status(201).json({ success: true, staff });
+        const { firebase_uid: _firebaseUid, notifications = [], ...publicStaff } = staff;
+        try {
+            const io = req.app?.get("io");
+            if (io) await emitUserNotifications(io, notifications);
+        } catch (error) { console.error("Socket.IO notification emit failed:", error?.message ?? error); }
+        return res.status(201).json({ success: true, staff: publicStaff });
     } catch (error) { return next(error); }
 }
 

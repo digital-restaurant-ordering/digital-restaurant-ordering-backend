@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pool from "../../config/database.js";
+import { createBranchStaffNotifications, notifyOrderCustomer } from "../notifications/notification.service.js";
 
 function toCents(value) {
     const [whole, fraction = ""] = String(value).split(".");
@@ -99,9 +100,16 @@ export async function transitionOrder({ orderId, firebaseUid, nextStatus, note }
             "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, $3, $4)",
             [orderId, membership.user_id, nextStatus, note]
         );
+        const notifications = order.user_id ? await notifyOrderCustomer(client, {
+            userId: order.user_id, restaurantId: null, branchId: null,
+            orderId: order.id, orderNumber: updateResult.rows[0].order_number, status: nextStatus,
+            extraData: { branch_id: order.branch_id },
+            type: `order.${nextStatus}`, title: `Order ${updateResult.rows[0].order_number} ${nextStatus}`,
+            message: `Your order is now ${nextStatus}.`, eventKey: `order:${order.id}:status:${nextStatus}`
+        }) : [];
         await client.query("COMMIT");
         transactionStarted = false;
-        return updateResult.rows[0];
+        return { ...updateResult.rows[0], notifications };
     } catch (error) {
         if (transactionStarted) {
             try {
@@ -576,7 +584,7 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId, t
         }
 
         const branchResult = await client.query(
-            `SELECT b.id FROM branches b
+            `SELECT b.id, b.restaurant_id FROM branches b
              JOIN restaurants r ON r.id = b.restaurant_id
              WHERE b.id = $1 AND b.status = 'active' AND r.status = 'active'
             FOR SHARE OF b, r`, [effectiveBranchId]);
@@ -676,6 +684,13 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId, t
         await client.query(
             "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, 'placed', $3)",
             [order.id, userId, "Customer placed order"]);
+        const notifications = await createBranchStaffNotifications(client, {
+            restaurantId: branchResult.rows[0].restaurant_id, branchId: effectiveBranchId,
+            type: "order.created", title: `New order ${order.order_number}`,
+            message: `A new ${orderType.replaceAll("_", " ")} order was placed.`,
+            data: { order_id: order.id, order_number: order.order_number, status: "placed" },
+            eventKey: `order:${order.id}:created`, roles: ["admin", "manager", "cook", "server", "cashier"]
+        });
         await client.query("COMMIT");
         transactionStarted = false;
 
@@ -686,7 +701,7 @@ export async function createOrder({ firebaseUid, branchId, orderType, tableId, t
             databaseUserId: userId
         });
 
-        return { ...order, ...totalsResult.rows[0], items: createdItems };
+        return { ...order, ...totalsResult.rows[0], items: createdItems, notifications };
     } catch (error) {
         if (transactionStarted) {
             try {

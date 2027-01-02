@@ -105,7 +105,9 @@ test("repeated payment recording returns the existing pending record without ins
         payment_method: "cash", status: "pending", created_at: "2026-12-30T00:00:00Z" };
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [activeOrder()] };
             if (statement.startsWith("SELECT u.id AS user_id")) return { rows: [{ user_id: userId, is_customer: true, staff_role: null }] };
@@ -127,7 +129,9 @@ test("cash payment confirmation updates payment and accepts the order in one tra
     const item = { id: "item-id", item_name: "Soup", quantity: 1, line_total: "12.50" };
     const client = {
         async query(sql, params = []) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [activeOrder()] };
@@ -166,7 +170,9 @@ test("ABA QR cannot be confirmed using a customer screenshot or cash verificatio
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [activeOrder()] };
@@ -189,7 +195,9 @@ test("rejecting a pending payment leaves the order placed and records the reason
     const statements = [];
     const client = {
         async query(sql, params = []) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [activeOrder()] };
@@ -218,6 +226,8 @@ test("reject controller derives the affected branch and emits order plus branch 
     const client = {
         async query(sql, params = []) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
@@ -263,7 +273,9 @@ test("full refund records its reason and marks the order refunded atomically", a
     const statements = [];
     const client = {
         async query(sql, params = []) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [{ ...activeOrder(), status: "accepted" }] };
@@ -304,7 +316,9 @@ test("repeated refund of the same payment is idempotent", async (t) => {
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "COMMIT"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [{ ...activeOrder(), status: "refunded" }] };
@@ -327,7 +341,9 @@ test("cashier cannot issue a refund and the transaction rolls back", async (t) =
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [{ ...activeOrder(), status: "accepted" }] };
@@ -349,7 +365,9 @@ test("a second paid record cannot create another refund for an already-refunded 
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [{ ...activeOrder(), status: "accepted" }] };
@@ -372,7 +390,9 @@ test("refund transaction rolls back if the order state cannot be advanced", asyn
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT order_id FROM payments")) return { rows: [{ order_id: orderId }] };
             if (statement.startsWith("SELECT o.id, o.branch_id")) return { rows: [{ ...activeOrder(), status: "accepted" }] };

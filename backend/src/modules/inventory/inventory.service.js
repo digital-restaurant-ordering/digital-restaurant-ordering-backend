@@ -1,4 +1,5 @@
 import pool from "../../config/database.js";
+import { createBranchStaffNotifications, createNotification } from "../notifications/notification.service.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -353,8 +354,9 @@ export async function startOrderItemCooking({ firebaseUid, branchId, orderId, or
     return withTransaction(async (client) => {
         const branch = await requireBranchAccess(client, firebaseUid, branchId, ["manager", "cook"]);
         const order = await client.query(
-            `SELECT id, status FROM orders
-             WHERE id = $1 AND branch_id = $2
+            `SELECT o.id, o.status, o.user_id, o.order_number, b.restaurant_id
+             FROM orders o JOIN branches b ON b.id = o.branch_id
+             WHERE o.id = $1 AND o.branch_id = $2
              FOR UPDATE`,
             [orderId, branchId]
         );
@@ -381,7 +383,23 @@ export async function startOrderItemCooking({ firebaseUid, branchId, orderId, or
             [orderItemId]
         );
         if (!updated.rowCount) throw httpError(409, "Order item preparation state changed; reload and try again.");
-        return updated.rows[0];
+        const notifications = [];
+        const customerNotice = await createNotification(client, {
+            userId: order.rows[0].user_id, restaurantId: order.rows[0].restaurant_id, branchId,
+            type: "order.item_preparing", title: `Order ${order.rows[0].order_number} is being prepared`,
+            message: "The kitchen has started preparing an item in your order.",
+            data: { order_id: orderId, order_number: order.rows[0].order_number, order_item_id: orderItemId },
+            eventKey: `order:${orderId}:item:${orderItemId}:preparing`
+        });
+        if (customerNotice) notifications.push(customerNotice);
+        notifications.push(...await createBranchStaffNotifications(client, {
+            restaurantId: order.rows[0].restaurant_id, branchId, type: "order.item_preparing",
+            title: `Kitchen update for ${order.rows[0].order_number}`,
+            message: "An order item has started preparation.",
+            data: { order_id: orderId, order_number: order.rows[0].order_number, order_item_id: orderItemId },
+            eventKey: `order:${orderId}:item:${orderItemId}:preparing:staff`, roles: ["admin", "manager", "server"]
+        }));
+        return { ...updated.rows[0], notifications };
     });
 }
 

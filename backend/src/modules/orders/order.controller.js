@@ -10,6 +10,7 @@ import {
     transitionOrder
 } from "./order.service.js";
 import { emitAuthorizedRoom } from "../../realtime/room-access.js";
+import { emitUserNotifications } from "../../realtime/socket.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "completed", "canceled"]);
@@ -202,6 +203,7 @@ export async function patchOrderStatus(req, res, next) {
     }
     try {
         const order = await transitionOrder({ orderId: id, firebaseUid: req.user.uid, nextStatus: status, note: note?.trim() ?? null });
+        const { notifications = [], ...publicOrder } = order;
         const statusPayload = {
             order_id: order.id,
             branch_id: order.branch_id,
@@ -211,7 +213,8 @@ export async function patchOrderStatus(req, res, next) {
         };
         await emitSafely(req, `order:${order.id}`, "order:status_updated", statusPayload);
         await emitSafely(req, `branch:${order.branch_id}`, "order:status_updated", statusPayload);
-        return res.json({ success: true, order });
+        await emitNotificationsSafely(req, notifications);
+        return res.json({ success: true, order: publicOrder });
     } catch (error) {
         return next(error);
     }
@@ -292,8 +295,19 @@ export async function postOrder(req, res, next) {
         const order = await createOrder({ firebaseUid: req.user.uid, branchId, orderType,
             tableId, tableQrToken, deliveryAddress: deliveryAddress?.trim() ?? null,
             customerNote: customerNote?.trim() ?? null, items });
-        return res.status(201).json({ success: true, order });
+        const { notifications = [], ...publicOrder } = order;
+        await emitNotificationsSafely(req, notifications);
+        return res.status(201).json({ success: true, order: publicOrder });
     } catch (error) {
         return next(error);
+    }
+}
+
+async function emitNotificationsSafely(req, notifications) {
+    try {
+        const io = req.app?.get("io");
+        if (io) await emitUserNotifications(io, notifications);
+    } catch (error) {
+        console.error("Socket.IO notification emit failed:", error?.message ?? error);
     }
 }

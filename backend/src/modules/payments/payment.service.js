@@ -1,5 +1,6 @@
 import pool from "../../config/database.js";
 import { getSharedAbaQrConfig } from "../../config/platform-payment.js";
+import { createBranchStaffNotifications, notifyOrderCustomer } from "../notifications/notification.service.js";
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
@@ -27,7 +28,7 @@ async function withTransaction(work) {
 
 async function lockOrder(client, orderId) {
     const { rows } = await client.query(
-        `SELECT o.id, o.branch_id, o.user_id, o.status, o.total, o.currency,
+        `SELECT o.id, o.branch_id, o.user_id, o.order_number, o.status, o.total, o.currency,
                 owner.firebase_uid AS order_owner_firebase_uid,
                 r.id AS restaurant_id, b.status AS branch_status, r.status AS restaurant_status
          FROM orders o JOIN branches b ON b.id = o.branch_id
@@ -39,6 +40,27 @@ async function lockOrder(client, orderId) {
         throw httpError(409, "Payments are unavailable for an inactive branch or restaurant.");
     }
     return rows[0];
+}
+
+async function paymentNotifications(client, { order, payment, state, reason = null }) {
+    const type = `payment.${state}`;
+    const title = state === "received" ? "Payment received"
+        : state === "rejected" ? "Payment rejected" : "Payment refunded";
+    const message = state === "received" ? `Payment for order ${order.order_number} was confirmed.`
+        : state === "rejected" ? `Payment for order ${order.order_number} was rejected${reason ? `: ${reason}` : "."}`
+            : `Payment for order ${order.order_number} was refunded.`;
+    const data = { order_id: order.id, order_number: order.order_number, payment_id: payment.id, payment_status: payment.status };
+    const key = `payment:${payment.id}:${state}`;
+    const customer = await notifyOrderCustomer(client, {
+        userId: order.user_id, restaurantId: order.restaurant_id, branchId: order.branch_id,
+        orderId: order.id, orderNumber: order.order_number, type, title, message,
+        eventKey: `${key}:customer`, status: order.status
+    });
+    const staff = await createBranchStaffNotifications(client, {
+        restaurantId: order.restaurant_id, branchId: order.branch_id, type, title, message, data,
+        eventKey: `${key}:staff`, roles: ["admin", "manager", "cashier"]
+    });
+    return [...customer, ...staff];
 }
 
 async function getActor(client, firebaseUid, order) {
@@ -219,7 +241,10 @@ export async function confirmPayment({ firebaseUid, paymentId, verificationMetho
         await client.query(
             "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, 'accepted', $3)",
             [order.id, actor.user_id, `Payment ${paymentId} verified; order accepted`]);
-        return { payment: paymentRecord(paidRows[0]), order: await orderSnapshot(client, acceptedRows[0]), already_confirmed: false };
+        const confirmedPayment = paymentRecord(paidRows[0]);
+        const snapshot = await orderSnapshot(client, acceptedRows[0]);
+        const notifications = await paymentNotifications(client, { order: { ...order, ...snapshot }, payment: confirmedPayment, state: "received" });
+        return { payment: confirmedPayment, order: snapshot, already_confirmed: false, notifications };
     });
 }
 
@@ -237,7 +262,9 @@ export async function rejectPayment({ firebaseUid, paymentId, reason }) {
                        paid_at, refund_reason, refunded_by, refunded_at, created_at`,
             [paymentId, actor.user_id, reason]);
         if (!rows[0]) throw httpError(409, "Payment state changed; reload and try again.");
-        return paymentRecord(rows[0]);
+        const result = paymentRecord(rows[0]);
+        const notifications = await paymentNotifications(client, { order, payment: result, state: "rejected", reason });
+        return { ...result, notifications };
     });
 }
 
@@ -273,7 +300,9 @@ export async function refundPayment({ firebaseUid, paymentId, reason }) {
         await client.query(
             "INSERT INTO order_history (order_id, changed_by, status, note) VALUES ($1, $2, 'refunded', $3)",
             [order.id, actor.user_id, `Manual refund recorded; processed outside the backend. Reason: ${reason}`]);
-        return { payment: paymentRecord(rows[0]), order: orderRows[0], already_refunded: false };
+        const refundedPayment = paymentRecord(rows[0]);
+        const notifications = await paymentNotifications(client, { order: { ...order, ...orderRows[0] }, payment: refundedPayment, state: "refunded", reason });
+        return { payment: refundedPayment, order: orderRows[0], already_refunded: false, notifications };
     });
 }
 

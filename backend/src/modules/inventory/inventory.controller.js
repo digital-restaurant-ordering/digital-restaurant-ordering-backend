@@ -14,6 +14,7 @@ import {
     updateLowStockThreshold,
     updateRecipeItem
 } from "./inventory.service.js";
+import { emitUserNotifications } from "../../realtime/socket.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -210,13 +211,18 @@ export function deleteRecipe(req, res, next) {
 }
 
 export function postStartCooking(req, res, next) {
-    return handle(next, async () => res.json({
-        success: true,
-        order_item: await startOrderItemCooking({
+    return handle(next, async () => {
+        const result = await startOrderItemCooking({
             firebaseUid: req.user.uid, branchId: req.params.branchId,
             orderId: req.params.orderId, orderItemId: req.params.orderItemId
-        })
-    }));
+        });
+        const { notifications = [], ...orderItem } = result;
+        try {
+            const io = req.app?.get("io");
+            if (io) await emitUserNotifications(io, notifications);
+        } catch (error) { console.error("Socket.IO notification emit failed:", error?.message ?? error); }
+        return res.json({ success: true, order_item: orderItem });
+    });
 }
 
 export function postConsumptionBatch(req, res, next) {

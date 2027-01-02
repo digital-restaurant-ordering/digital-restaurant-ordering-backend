@@ -44,6 +44,8 @@ function mockStaffCreation(t, getFirebaseUser) {
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "COMMIT", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -115,6 +117,8 @@ test("assigned Manager can create a cashier when no restaurant-wide Admin exists
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "COMMIT", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -152,6 +156,8 @@ test("restaurant-wide Admin lists all staff memberships for the restaurant", asy
     const client = {
         async query(sql, params) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             if (statement.startsWith("SELECT r.id")) {
                 assertStaffAccessSql(statement);
                 assert.deepEqual(params, ["firebase-admin", restaurantId]);
@@ -179,6 +185,8 @@ test("single-branch Manager lists staff only for the assigned branch", async (t)
     const client = {
         async query(sql, params) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             if (statement.startsWith("SELECT r.id")) {
                 assertStaffAccessSql(statement);
                 assert.deepEqual(params, ["firebase-manager", restaurantId]);
@@ -199,6 +207,8 @@ test("multi-branch Manager lists staff only across assigned branches", async (t)
     const client = {
         async query(sql, params) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             if (statement.startsWith("SELECT r.id")) {
                 assertStaffAccessSql(statement);
                 return { rows: [
@@ -262,6 +272,8 @@ test("Manager cannot create a staff membership in an unassigned branch", async (
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -288,6 +300,8 @@ test("Manager cannot create an unscoped restaurant-wide Admin membership", async
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
                 assertStaffAccessSql(statement);
@@ -312,6 +326,8 @@ test("Manager cannot update a target membership outside assigned branches", asyn
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -341,6 +357,8 @@ test("Manager cannot move an assigned target membership to an unassigned branch"
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -397,6 +415,8 @@ test("deactivating staff disconnects their realtime sessions without exposing th
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "COMMIT", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -450,6 +470,8 @@ test("deactivating the final active Admin rolls back the membership change", asy
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -483,6 +505,8 @@ test("deactivating a cashier succeeds when no active restaurant-wide Admin exist
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (["BEGIN", "COMMIT", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -515,6 +539,8 @@ test("changing the final active Admin to a non-Admin role rolls back the members
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {
@@ -550,6 +576,8 @@ test("Admin memberships can be scoped to an assigned active branch", async (t) =
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT r.id")) {

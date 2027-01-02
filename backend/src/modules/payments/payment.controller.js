@@ -2,6 +2,7 @@ import {
     confirmPayment, listBranchPaymentOrders, recordPayment, refundPayment, rejectPayment
 } from "./payment.service.js";
 import { emitAuthorizedRoom } from "../../realtime/room-access.js";
+import { emitUserNotifications } from "../../realtime/socket.js";
 import { getSharedAbaQrConfig } from "../../config/platform-payment.js";
 import pool from "../../config/database.js";
 
@@ -15,6 +16,15 @@ async function emitSafely(req, room, event, payload) {
         if (io) await emitAuthorizedRoom(io, room, event, payload);
     } catch (error) {
         console.error(`Socket.IO ${event} emit failed for ${room}:`, error?.message ?? error);
+    }
+}
+
+async function emitNotificationsSafely(req, notifications) {
+    try {
+        const io = req.app?.get("io");
+        if (io) await emitUserNotifications(io, notifications);
+    } catch (error) {
+        console.error("Socket.IO notification emit failed:", error?.message ?? error);
     }
 }
 
@@ -95,7 +105,9 @@ export async function postConfirmPayment(req, res, next) {
             await emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
             await emitSafely(req, `branch:${result.order.branch_id}`, "order:new", { order: result.order });
         }
-        return res.json({ success: true, ...result });
+        await emitNotificationsSafely(req, result.notifications);
+        const { notifications, ...publicResult } = result;
+        return res.json({ success: true, ...publicResult });
     } catch (error) { return next(error); }
 }
 
@@ -107,7 +119,8 @@ export async function postRejectPayment(req, res, next) {
         return fail(res, 400, "A non-empty rejection reason of at most 1000 characters is required.");
     }
     try {
-        const payment = await rejectPayment({ firebaseUid: req.user.uid, paymentId, reason: body.reason.trim() });
+        const result = await rejectPayment({ firebaseUid: req.user.uid, paymentId, reason: body.reason.trim() });
+        const { notifications = [], ...payment } = result;
         const { rows: branchRows } = await pool.query(
             `SELECT o.branch_id FROM payments p JOIN orders o ON o.id = p.order_id
              WHERE p.id = $1`,
@@ -123,6 +136,7 @@ export async function postRejectPayment(req, res, next) {
         if (branchId) {
             await emitSafely(req, `branch:${branchId}`, "payment:status_updated", payload);
         }
+        await emitNotificationsSafely(req, notifications);
         return res.json({ success: true, payment });
     } catch (error) { return next(error); }
 }
@@ -142,6 +156,8 @@ export async function postRefundPayment(req, res, next) {
             await emitSafely(req, `order:${result.order.id}`, "order:status_updated", payload);
             await emitSafely(req, `branch:${result.order.branch_id}`, "order:status_updated", payload);
         }
-        return res.json({ success: true, ...result });
+        await emitNotificationsSafely(req, result.notifications);
+        const { notifications, ...publicResult } = result;
+        return res.json({ success: true, ...publicResult });
     } catch (error) { return next(error); }
 }

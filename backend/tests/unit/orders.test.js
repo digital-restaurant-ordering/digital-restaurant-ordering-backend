@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:1/test";
+process.env.FIREBASE_PROJECT_ID ??= "test-project";
 process.env.DOTENV_CONFIG_PATH = "NUL";
 
 const [{ getMyOrderById, patchOrderStatus, postOrder }, { default: pool }] = await Promise.all([
@@ -119,6 +120,8 @@ test("lets an authorized cook advance an order and records history atomically", 
     const client = {
         async query(sql, params = []) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
@@ -184,6 +187,8 @@ test("status authorization requires active exact-branch operational membership a
             const client = {
                 async query(sql) {
                     const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
                     if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
                     if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                         return { rowCount: 1, rows: [{ id: orderId, branch_id: orderBranch, status: scenario.next === "preparing" ? "accepted" : "placed" }] };
@@ -220,7 +225,9 @@ test("does not accept an order before any payment is confirmed", async (t) => {
     const statements = [];
     const client = {
         async query(sql) {
-            const statement = sql.trim(); statements.push(statement);
+            const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] }; statements.push(statement);
             if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                 return { rowCount: 1, rows: [{ id: "018f47c2-7b2a-7cc3-8a9e-123456789abc", branch_id: branchId, status: "placed" }] };
@@ -247,6 +254,8 @@ test("allows the customer who placed an unaccepted order to cancel it", async (t
     const client = {
         async query(sql, params = []) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
@@ -261,6 +270,7 @@ test("allows the customer who placed an unaccepted order to cancel it", async (t
                 assert.deepEqual(params, [orderId, customerId, "canceled", null]);
                 return { rowCount: 1, rows: [] };
             }
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
             assert.fail(`Unexpected SQL: ${statement}`);
         },
         release() {}
@@ -278,6 +288,8 @@ test("does not allow branch servers or cooks to cancel orders", async (t) => {
             const client = {
                 async query(sql) {
                     const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
                     if (["BEGIN", "ROLLBACK"].includes(statement)) return { rowCount: 0, rows: [] };
                     if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                         return { rowCount: 1, rows: [{ id: "018f47c2-7b2a-7cc3-8a9e-123456789abc", branch_id: branchId, user_id: "customer-db-id", status: "accepted" }] };
@@ -302,6 +314,8 @@ test("rejects invalid order transitions and rolls back", async (t) => {
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {
                 return { rowCount: 1, rows: [{ id: "order-id", branch_id: "branch-id", status: "placed" }] };
@@ -351,6 +365,8 @@ test("rolls back a dine-in order when its table QR token is invalid or inactive"
     const client = {
         async query(sql) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT id FROM users")) return { rowCount: 1, rows: [{ id: "database-user-id" }] };
@@ -379,10 +395,13 @@ test("creates an order from database prices and commits its item and modifier sn
     const client = {
         async query(sql, params = []) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT") return { rowCount: 0, rows: [] };
             if (statement.includes("FROM users")) return { rowCount: 1, rows: [{ id: "database-user-id" }] };
             if (statement.includes("FROM branches b")) return { rowCount: 1, rows: [{ id: branchId }] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             if (statement.includes("FROM menu_items mi")) {
                 return { rowCount: 1, rows: [{ menu_item_id: menuItemId, item_name: "Noodles", unit_price: "4.50", currency: "USD", is_available: true }] };
             }
@@ -445,6 +464,8 @@ test("a Socket.IO emit failure does not turn a committed order status update int
     const client = {
         async query(sql, params = []) {
             const statement = sql.trim();
+            if (statement.startsWith("INSERT INTO notifications")) return { rowCount: 0, rows: [] };
+            if (statement.startsWith("SELECT DISTINCT u.id AS user_id")) return { rows: [] };
             statements.push(statement);
             if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") return { rowCount: 0, rows: [] };
             if (statement.startsWith("SELECT id, branch_id, user_id, status FROM orders")) {

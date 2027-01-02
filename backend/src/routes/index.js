@@ -9,10 +9,12 @@ import inventoryRoutes from "../modules/inventory/inventory.routes.js";
 import branchRoutes from "../modules/branches/branch.routes.js";
 import staffRoutes from "../modules/staff/staff.routes.js";
 import paymentRoutes from "../modules/payments/payment.routes.js";
+import notificationRoutes from "../modules/notifications/notification.routes.js";
 
 const router = Router();
 
 router.use("/users", userRoutes);
+router.use("/notifications", notificationRoutes);
 router.use("/categories", categoryRoutes);
 router.use("/menu", menuRoutes);
 router.use("/", branchRoutes);

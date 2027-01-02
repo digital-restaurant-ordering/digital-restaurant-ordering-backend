@@ -8,7 +8,7 @@ process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:1/test";
 process.env.FIREBASE_PROJECT_ID ??= "socket-authorization-tests";
 process.env.DOTENV_CONFIG_PATH = "NUL";
 
-const { createSocketAuthMiddleware, disconnectUserSockets, emitAuthorizedRoom, registerSocketHandlers } = await import("../../src/realtime/socket.js");
+const { createSocketAuthMiddleware, disconnectUserSockets, emitAuthorizedRoom, emitUserNotifications, registerSocketHandlers } = await import("../../src/realtime/socket.js");
 
 const REST_A = "10000000-0000-4000-8000-000000000001";
 const REST_B = "10000000-0000-4000-8000-000000000002";
@@ -66,6 +66,10 @@ const ORDERS = new Map([
 
 const mockDbPool = {
     async query(sql, params) {
+        if (sql === "SELECT id FROM users WHERE firebase_uid = $1") {
+            const user = USERS.get(params[0]);
+            return { rows: user ? [{ id: user.id }] : [] };
+        }
         if (sql.includes("FROM restaurant_memberships rm")) {
             assert.match(sql, /rm\.role = 'admin' AND \(rm\.branch_id IS NULL OR rm\.branch_id = b\.id\)/);
             assert.match(sql, /rm\.role = ANY\(\$[34]::varchar\[\]\) AND rm\.branch_id = b\.id/);
@@ -141,7 +145,7 @@ const mockAuthClient = {
 async function startTestServer() {
     const httpServer = createServer();
     const io = new Server(httpServer);
-    io.use(createSocketAuthMiddleware({ authClient: mockAuthClient }));
+    io.use(createSocketAuthMiddleware({ authClient: mockAuthClient, dbPool: mockDbPool }));
     registerSocketHandlers(io, { dbPool: mockDbPool });
 
     await new Promise((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
@@ -507,6 +511,26 @@ test("payment rejection notifications reach the affected branch and customer ord
         cashier.disconnect();
         unrelatedManager.disconnect();
         customer.disconnect();
+        await server.close();
+    }
+});
+
+test("notification:new reaches only the authenticated recipient private room", async () => {
+    const server = await startTestServer();
+    const recipient = await connectClient(server.url, "uid-customer-1");
+    const unrelated = await connectClient(server.url, "uid-customer-2");
+    try {
+        const payload = { id: "notification-1", type: "order.ready", title: "Order ready", data: { order_id: ORDER_CUST_1 } };
+        const received = new Promise((resolve) => recipient.once("notification:new", resolve));
+        let unrelatedReceived = false;
+        unrelated.once("notification:new", () => { unrelatedReceived = true; });
+        await emitUserNotifications(server.io, [{ ...payload, user_id: "u-customer-1" }]);
+        assert.deepEqual(await received, payload);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        assert.equal(unrelatedReceived, false);
+    } finally {
+        recipient.disconnect();
+        unrelated.disconnect();
         await server.close();
     }
 });
