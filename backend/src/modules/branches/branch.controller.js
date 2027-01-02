@@ -9,6 +9,9 @@ const bodyObject = (body) => body && typeof body === "object" && !Array.isArray(
 
 function validBranchBody(body, partial = false) {
     const changes = {};
+    if (!partial && body.status !== undefined) {
+        return { error: "status cannot be set when creating a branch." };
+    }
     if (Object.hasOwn(body, "aba_qr_image_url") || Object.hasOwn(body, "aba_account_name")) {
         return { error: "ABA QR settings are platform-managed and cannot be changed through branch APIs." };
     }
@@ -54,6 +57,11 @@ export async function patchBranch(req, res, next) {
     const { id } = req.params;
     if (!UUID.test(id ?? "")) return fail(res, 400, "A valid branch id is required.");
     if (!bodyObject(req.body)) return fail(res, 400, "Request body must be a JSON object.");
+    const hasStatus = req.body.status !== undefined;
+    const hasDetailChanges = ["name", "address", "phone"].some((field) => req.body[field] !== undefined);
+    if (hasStatus && hasDetailChanges) {
+        return fail(res, 400, "Branch status updates must not include branch detail fields.");
+    }
     const { changes, error } = validBranchBody(req.body, true);
     if (error) return fail(res, 400, error);
     if (Object.keys(changes).length === 0) return fail(res, 400, "Provide at least one branch field to update.");

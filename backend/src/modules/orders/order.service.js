@@ -303,7 +303,7 @@ export async function listKitchenOrders({ firebaseUid, branchId, limit = 100, of
 export async function getRestaurantDashboardSummary({ firebaseUid, restaurantId }) {
     // Only an active restaurant-wide Admin can access this summary.
     const authorizationResult = await pool.query(
-        `SELECT r.id, r.name
+        `SELECT r.id, r.name, r.image_url
          FROM restaurant_memberships rm
          JOIN users u ON u.id = rm.user_id
          JOIN restaurants r ON r.id = rm.restaurant_id

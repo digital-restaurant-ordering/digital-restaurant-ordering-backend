@@ -1,27 +1,28 @@
 -- restaurants INSERT: create a restaurant only from a trusted provisioning workflow.
--- Parameters: $1 name, $2 description. Result: created row.
+-- Parameters: $1 name, $2 description, $3 image_url. Result: created row.
 -- This does not assign a staff role; provisioning must separately follow trusted policy.
-INSERT INTO restaurants (name, description)
-VALUES ($1, $2)
-RETURNING id, name, description, status, created_at, updated_at;
+INSERT INTO restaurants (name, description, image_url)
+VALUES ($1, $2, $3)
+RETURNING id, name, description, image_url, status, created_at, updated_at;
 
 -- restaurants SELECT: list public active restaurants. No parameters.
-SELECT id, name, description, status, created_at, updated_at
+SELECT id, name, description, image_url, status, created_at, updated_at
 FROM restaurants WHERE status = 'active' ORDER BY name, id;
 
--- restaurants UPDATE: authorized restaurant-wide admin/manager update.
+-- restaurants UPDATE: authorized restaurant-wide Admin update.
 -- Parameters: $1 restaurant_id, $2 authenticated firebase_uid, $3 name, $4 description,
--- $5 set_description boolean, $6 status. Result: updated row or none.
+-- $5 set_description boolean, $6 status, $7 set_image_url boolean, $8 image_url.
 UPDATE restaurants r
 SET name = COALESCE($3, r.name),
     description = CASE WHEN $5 THEN $4 ELSE r.description END,
+    image_url = CASE WHEN $7 THEN $8 ELSE r.image_url END,
     status = COALESCE($6, r.status), updated_at = NOW()
 WHERE r.id = $1 AND EXISTS (
   SELECT 1 FROM restaurant_memberships rm JOIN users u ON u.id = rm.user_id
   WHERE u.firebase_uid = $2 AND rm.restaurant_id = r.id AND rm.branch_id IS NULL
-    AND rm.status = 'active' AND rm.role IN ('admin', 'manager')
+    AND rm.status = 'active' AND rm.role = 'admin'
 )
-RETURNING r.id, r.name, r.description, r.status, r.updated_at;
+RETURNING r.id, r.name, r.description, r.image_url, r.status, r.updated_at;
 -- Hard DELETE intentionally omitted: restaurant deletion cascades catalog and membership data.
 
 -- branches INSERT: create a branch for a restaurant. $1 restaurant_id, $2 name, $3 address, $4 phone.

@@ -7,17 +7,17 @@ ON CONFLICT (firebase_uid) DO UPDATE SET
   email = EXCLUDED.email,
   full_name = CASE WHEN BTRIM($3) <> '' THEN EXCLUDED.full_name ELSE users.full_name END,
   updated_at = NOW()
-RETURNING id, firebase_uid, email, full_name, phone, created_at, updated_at;
+RETURNING id, firebase_uid, email, full_name, phone, avatar_url, created_at, updated_at;
 
 -- users SELECT: retrieve one profile. Parameters: $1 firebase_uid. Result: zero or one row.
-SELECT id, firebase_uid, email, full_name, phone, created_at, updated_at
+SELECT id, firebase_uid, email, full_name, phone, avatar_url, created_at, updated_at
 FROM users WHERE firebase_uid = $1;
 
 -- users UPDATE: edit a user's own profile. Parameters: $1 user id, $2 full_name, $3 phone.
 -- Result: updated profile. Authorization: bind $1 to the authenticated Firebase identity.
 UPDATE users SET full_name = COALESCE($2, full_name), phone = $3, updated_at = NOW()
 WHERE id = $1
-RETURNING id, firebase_uid, email, full_name, phone, updated_at;
+RETURNING id, firebase_uid, email, full_name, phone, avatar_url, updated_at;
 -- users DELETE intentionally omitted: identity rows are referenced by orders and audit records.
 
 -- restaurant_memberships INSERT: provision staff membership by an already trusted operator.

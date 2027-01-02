@@ -7,9 +7,12 @@ import {
     getMyProfile,
     getMyMemberships,
     updateMyProfile,
+    uploadMyAvatar,
+    deleteMyAvatar,
     setMyPassword,
     logout
 } from "./user.controller.js";
+import { uploadAvatarMultipart } from "./avatar-upload.js";
 
 const router = Router();
 
@@ -26,5 +29,7 @@ router.get("/me/memberships", getMyMemberships);
 router.post("/me/set-password", setMyPassword);
 router.post("/me/logout", logout);
 router.patch("/me", updateMyProfile);
+router.post("/me/avatar", uploadAvatarMultipart, uploadMyAvatar);
+router.delete("/me/avatar", deleteMyAvatar);
 
 export default router;

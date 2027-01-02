@@ -29,6 +29,7 @@ function profileAndMembershipQueries(t, memberships) {
         }
         assert.match(sql, /FROM restaurant_memberships rm/);
         assert.match(sql, /rm\.user_id = \$1/);
+        assert.match(sql, /r\.image_url/);
         assert.match(sql, /r\.status AS restaurant_status/);
         assert.match(sql, /b\.status AS branch_status/);
         assert.doesNotMatch(sql, /rm\.status\s*=\s*'active'/);
@@ -50,7 +51,7 @@ test("customer with no memberships receives an empty array", async (t) => {
 
 test("returns active membership on an active branch with both statuses", async (t) => {
     const membership = {
-        id: "m-active", restaurant_id: "r-active", restaurant_name: "Delish", restaurant_status: "active",
+        id: "m-active", restaurant_id: "r-active", restaurant_name: "Delish", image_url: null, restaurant_status: "active",
         branch_id: "b-active", branch_name: "Central", branch_status: "active", role: "cook", status: "active"
     };
     profileAndMembershipQueries(t, [membership]);
@@ -61,7 +62,8 @@ test("returns active membership on an active branch with both statuses", async (
 
 test("keeps an active membership for an inactive branch visible with its branch status", async (t) => {
     const membership = {
-        id: "m-branch-disabled", restaurant_id: "r-active", restaurant_name: "Delish", restaurant_status: "active",
+        id: "m-branch-disabled", restaurant_id: "r-active", restaurant_name: "Delish",
+        image_url: "https://cdn.example.test/delish.jpg", restaurant_status: "active",
         branch_id: "b-inactive", branch_name: "Closed", branch_status: "inactive", role: "manager", status: "active"
     };
     profileAndMembershipQueries(t, [membership]);
@@ -74,8 +76,8 @@ test("keeps an active membership for an inactive branch visible with its branch 
 
 test("keeps inactive membership status distinct from active memberships", async (t) => {
     const memberships = [
-        { id: "m-on", restaurant_id: "r1", restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "cook", status: "active" },
-        { id: "m-off", restaurant_id: "r1", restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "manager", status: "inactive" }
+        { id: "m-on", restaurant_id: "r1", image_url: null, restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "cook", status: "active" },
+        { id: "m-off", restaurant_id: "r1", image_url: null, restaurant_status: "active", branch_id: "b1", branch_status: "active", role: "manager", status: "inactive" }
     ];
     profileAndMembershipQueries(t, memberships);
     const res = response();
@@ -85,7 +87,8 @@ test("keeps inactive membership status distinct from active memberships", async 
 
 test("keeps memberships for suspended restaurants visible but labeled", async (t) => {
     const membership = {
-        id: "m-suspended", restaurant_id: "r-suspended", restaurant_name: "Suspended", restaurant_status: "suspended",
+        id: "m-suspended", restaurant_id: "r-suspended", restaurant_name: "Suspended",
+        image_url: null, restaurant_status: "suspended",
         branch_id: "b-suspended", branch_name: "Branch", branch_status: "active", role: "admin", status: "active"
     };
     profileAndMembershipQueries(t, [membership]);

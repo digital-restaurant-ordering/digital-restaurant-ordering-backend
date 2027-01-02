@@ -28,11 +28,12 @@ test("table QR resolver is public while table administration remains authenticat
 
 test("resolves a live QR token to its restaurant, branch, table, and order context", async (t) => {
     const query = t.mock.method(pool, "query", async (sql, params) => {
+        assert.match(sql, /r\.image_url/);
         assert.match(sql, /b\.status = 'active'/);
         assert.match(sql, /r\.status = 'active'/);
         assert.match(sql, /t\.status <> 'inactive'/);
         assert.deepEqual(params, [token]);
-        return { rows: [{ restaurant_id: "restaurant-id", restaurant_name: "Cafe",
+        return { rows: [{ restaurant_id: "restaurant-id", restaurant_name: "Cafe", image_url: null,
             branch_id: "branch-id", branch_name: "Central", branch_address: "1 Main St",
             table_id: "table-id", table_number: "A1", capacity: 4 }] };
     });
@@ -42,6 +43,7 @@ test("resolves a live QR token to its restaurant, branch, table, and order conte
         restaurant_id: "restaurant-id", branch_id: "branch-id", table_id: "table-id", order_type: "dine_in"
     });
     assert.equal(res.body.table.table_number, "A1");
+    assert.deepEqual(res.body.restaurant, { id: "restaurant-id", name: "Cafe", image_url: null });
     assert.deepEqual(res.body.branch, { id: "branch-id", name: "Central", address: "1 Main St" });
     assert.equal(query.mock.callCount(), 1);
 });

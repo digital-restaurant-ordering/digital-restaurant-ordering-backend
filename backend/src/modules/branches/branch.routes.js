@@ -7,7 +7,7 @@ import {
 
 const router = Router();
 router.get("/tables/qr/:token", getTableFromQr);
-router.get("/restaurants/:restaurantId/branches", authenticate, getBranches);
+router.get("/restaurants/:restaurantId/branches/manage", authenticate, getBranches);
 router.post("/restaurants/:restaurantId/branches", authenticate, postBranch);
 router.patch("/branches/:id", authenticate, patchBranch);
 router.delete("/branches/:id", authenticate, deleteBranch);

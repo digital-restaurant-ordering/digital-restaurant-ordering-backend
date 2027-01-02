@@ -12,6 +12,7 @@ const [{ default: pool }, controller, { authenticate }, { default: restaurantRou
     import("../../src/middleware/authenticate.js"),
     import("../../src/modules/restaurants/restaurant.routes.js")
 ]);
+const { getRestaurantSummary } = await import("../../src/modules/orders/order.controller.js");
 
 const restaurantId = "018f47c2-7b2a-7cc3-8a9e-123456789abc";
 const branchId = "018f47c2-7b2a-7cc3-8a9e-123456789abd";
@@ -26,8 +27,12 @@ function response() {
 }
 
 test("lists active restaurants successfully", async (t) => {
-    const restaurants = [{ id: restaurantId, name: "Cafe", status: "active" }];
+    const restaurants = [
+        { id: restaurantId, name: "Cafe", image_url: "https://cdn.example.test/cafe.jpg", status: "active" },
+        { id: branchId, name: "No image", image_url: null, status: "active" }
+    ];
     const query = t.mock.method(pool, "query", async (sql) => {
+        assert.match(sql, /description,\s*image_url,\s*status/);
         assert.match(sql, /WHERE status = 'active'/);
         return { rows: restaurants };
     });
@@ -35,6 +40,42 @@ test("lists active restaurants successfully", async (t) => {
     await controller.getRestaurants({}, res, assert.fail);
     assert.deepEqual(res.body, { success: true, restaurants });
     assert.equal(query.mock.callCount(), 1);
+});
+
+test("restaurant detail preserves a NULL image_url", async (t) => {
+    const restaurant = { id: restaurantId, name: "Cafe", description: null, image_url: null, status: "active" };
+    const query = t.mock.method(pool, "query", async (sql, params) => {
+        assert.match(sql, /description,\s*image_url,\s*status/);
+        assert.match(sql, /WHERE id = \$1 AND status = 'active'/);
+        assert.deepEqual(params, [restaurantId]);
+        return { rows: [restaurant] };
+    });
+    const res = response();
+    await controller.getRestaurantById({ params: { id: restaurantId } }, res, assert.fail);
+    assert.deepEqual(res.body, { success: true, restaurant });
+    assert.equal(query.mock.callCount(), 1);
+});
+
+test("authenticated restaurant summary returns image_url without changing summary data", async (t) => {
+    let queries = 0;
+    t.mock.method(pool, "query", async (sql) => {
+        queries += 1;
+        if (sql.includes("FROM restaurant_memberships rm")) {
+            assert.match(sql, /r\.image_url/);
+            return { rows: [{ id: restaurantId, name: "Cafe", image_url: null }] };
+        }
+        if (sql.includes("GROUP BY o.status")) return { rows: [{ status: "completed", count: 2 }] };
+        if (sql.includes("FROM payments p")) return { rows: [] };
+        if (sql.includes("LIMIT 5")) return { rows: [] };
+        assert.fail(`Unexpected SQL: ${sql}`);
+    });
+    const res = response();
+    await getRestaurantSummary({
+        params: { restaurantId }, user: { uid: "firebase-admin" }
+    }, res, assert.fail);
+    assert.deepEqual(res.body.restaurant, { id: restaurantId, name: "Cafe", image_url: null });
+    assert.equal(res.body.summary.total_orders, 2);
+    assert.equal(queries, 4);
 });
 
 test("rejects an invalid restaurant id without querying the database", async (t) => {
@@ -197,6 +238,35 @@ test("rejects invalid update fields before querying the database", async (t) => 
     assert.equal(query.mock.callCount(), 0);
 });
 
+test("rejects unsafe restaurant image_url schemes before querying", async (t) => {
+    const query = t.mock.method(pool, "query", async () => assert.fail("unexpected query"));
+    const res = response();
+    await controller.patchRestaurant({
+        params: { id: restaurantId }, body: { image_url: "javascript:alert(1)" },
+        user: { uid: "firebase-user" }
+    }, res, assert.fail);
+    assert.equal(res.statusCode, 400);
+    assert.equal(query.mock.callCount(), 0);
+});
+
+test("accepts a relative restaurant image path", async (t) => {
+    const imagePath = "/assets/restaurants/cafe.png";
+    const updated = { id: restaurantId, name: "Cafe", image_url: imagePath, status: "active" };
+    const query = t.mock.method(pool, "query", async (sql, params) => {
+        assert.ok(sql.startsWith("UPDATE"));
+        assert.equal(params[5], true);
+        assert.equal(params[6], imagePath);
+        return { rows: [updated] };
+    });
+    const res = response();
+    await controller.patchRestaurant({
+        params: { id: restaurantId }, body: { image_url: imagePath },
+        user: { uid: "firebase-admin" }
+    }, res, assert.fail);
+    assert.deepEqual(res.body, { success: true, restaurant: updated });
+    assert.equal(query.mock.callCount(), 1);
+});
+
 test("requires authentication for restaurant updates", async () => {
     const res = response();
     let called = false;
@@ -223,22 +293,46 @@ test("denies updates without an active restaurant-wide Admin membership", async 
 });
 
 test("updates a restaurant for an authorized restaurant-wide Admin", async (t) => {
-    const updated = { id: restaurantId, name: "Updated Cafe", status: "active" };
+    const imageUrl = "https://cdn.example.test/updated-cafe.jpg";
+    const updated = { id: restaurantId, name: "Updated Cafe", image_url: imageUrl, status: "active" };
     t.mock.method(pool, "query", async (sql, params) => {
         assert.match(sql, /rm\.branch_id IS NULL/);
         assert.match(sql, /rm\.status = 'active'/);
         assert.match(sql, /rm\.role = 'admin'/);
+        assert.match(sql, /image_url = CASE WHEN \$6 THEN \$7 ELSE r\.image_url END/);
+        assert.match(sql, /u\.firebase_uid = \$8/);
         assert.equal(params[0], restaurantId);
-        assert.equal(params[5], "firebase-admin");
+        assert.equal(params[5], true);
+        assert.equal(params[6], imageUrl);
+        assert.equal(params[7], "firebase-admin");
         return { rows: [updated] };
     });
     const res = response();
     await controller.patchRestaurant({
         params: { id: restaurantId },
-        body: { name: "Updated Cafe" },
+        body: { name: "Updated Cafe", image_url: imageUrl },
         user: { uid: "firebase-admin" }
     }, res, assert.fail);
     assert.deepEqual(res.body, { success: true, restaurant: updated });
+});
+
+test("restaurant Admin can clear image_url with null", async (t) => {
+    const updated = { id: restaurantId, name: "Cafe", image_url: null, status: "active" };
+    const query = t.mock.method(pool, "query", async (sql, params) => {
+        if (sql.startsWith("UPDATE")) {
+            assert.equal(params[5], true);
+            assert.equal(params[6], null);
+            assert.equal(params[7], "firebase-admin");
+            return { rows: [updated] };
+        }
+        assert.fail("unexpected existence query");
+    });
+    const res = response();
+    await controller.patchRestaurant({
+        params: { id: restaurantId }, body: { image_url: null }, user: { uid: "firebase-admin" }
+    }, res, assert.fail);
+    assert.deepEqual(res.body, { success: true, restaurant: updated });
+    assert.equal(query.mock.callCount(), 1);
 });
 
 test("prevents a restaurant Admin from lifting a suspension", async (t) => {

@@ -679,6 +679,10 @@ Implemented endpoints:
 | POST | `/users/sync` | Synchronize Firebase user |
 | GET | `/users/me` | Retrieve current profile |
 | PATCH | `/users/me` | Update current profile |
+| POST | `/users/me/avatar` | Upload or replace the current user's avatar |
+| DELETE | `/users/me/avatar` | Remove the current user's avatar |
+
+User profiles include nullable `avatar_url`. Avatar files are authenticated uploads to the existing public-read `restaurant-public` Object Storage bucket; the backend validates and re-encodes JPEG, PNG, and WebP files before storing them under `user-avatars/`. Apply migration `009_user_avatar.sql` before deploying this code if `users.avatar_url` is not present.
 
 ## 8.2 Restaurants Module
 
@@ -686,8 +690,11 @@ Responsible for:
 
 - Creating restaurants.
 - Retrieving restaurant information.
+- Returning and updating the nullable restaurant `image_url` catalog field.
 - Updating restaurant details.
 - Activating or deactivating restaurants.
+
+Production deployment requires a separate migration to add nullable `restaurants.image_url` if that column is not already present there.
 
 ## 8.3 Branches Module
 
@@ -703,10 +710,10 @@ Authenticated endpoints:
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/tables/qr/:token` | Resolve an active table QR token to its restaurant, branch, table, and dine-in order context |
-| GET | `/restaurants/:restaurantId/branches` | List branches available to the Admin or assigned Manager |
+| GET | `/restaurants/:restaurantId/branches/manage` | List all branches for a restaurant-wide Admin or only assigned branches for a Manager |
 | POST | `/restaurants/:restaurantId/branches` | Create a branch (restaurant-wide Admin only) |
-| PATCH | `/branches/:id` | Update branch details (ABA settings are platform-managed) |
-| DELETE | `/branches/:id` | Deactivate a branch |
+| PATCH | `/branches/:id` | Update branch details; only a restaurant-wide Admin may change `status` |
+| DELETE | `/branches/:id` | Soft-deactivate a branch (restaurant-wide Admin only) |
 | GET | `/branches/:branchId/tables` | List branch tables |
 | POST | `/branches/:branchId/tables` | Create a table in a branch |
 | PATCH | `/tables/:id` | Update a table |
@@ -714,7 +721,9 @@ Authenticated endpoints:
 | POST | `/branches/:branchId/menu-items` | Assign an existing restaurant menu item to a branch |
 | PATCH | `/branches/:branchId/menu-items/:menuItemId` | Update branch price, currency, or availability |
 
-Staff endpoints are restricted to an active restaurant-wide Admin. Staff email must already match a synchronized user profile.
+Branch management listing at `/restaurants/:restaurantId/branches/manage` includes active and inactive branches. Managers must have an active branch-specific membership and receive only their assigned branches; an unscoped Manager has no branch access. The dashboard listing at `/restaurants/:id/branches` remains active-only and returns its compact `{ id, restaurant_id, name }` branch shape. Create requests require `name` and `address`, with optional nullable `phone`. Status changes use `PATCH /branches/:id` with `{ "status": "active" }` or `{ "status": "inactive" }` and require a restaurant-wide Admin; status and detail fields cannot be combined. Concurrent Admin status changes are serialized and the last executed transaction determines the final status. Duplicate names within a restaurant return HTTP 409. Branch deactivation updates only the branch status; branch records and historical relationships are preserved.
+
+Staff endpoints allow an active restaurant-wide Admin to manage all staff in the restaurant, or an active branch-specific Manager to manage staff only in their assigned active branches. An unscoped Manager has no staff access. Manager create/update/deactivate operations remain branch-scoped; Managers cannot create unscoped restaurant-wide Admin memberships. Staff email must already match a synchronized user profile.
 
 | Method | Endpoint | Description |
 |---|---|---|

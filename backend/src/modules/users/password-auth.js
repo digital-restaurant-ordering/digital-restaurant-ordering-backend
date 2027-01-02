@@ -93,7 +93,8 @@ export async function registerAccount({ email, password, full_name }) {
         const { rows } = await pool.query(
         `INSERT INTO users (firebase_uid, email, full_name, password_salt, password_hash)
              VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, firebase_uid AS auth_uid, email, full_name, phone, created_at, updated_at, local_token_version`,
+             RETURNING id, firebase_uid AS auth_uid, email, full_name, phone, avatar_url,
+                       created_at, updated_at, local_token_version`,
             [uid, normalizedEmail, name, salt, hash]
         );
         return rows[0];
@@ -107,7 +108,8 @@ export async function loginAccount({ email, password }) {
     const normalizedEmail = String(email || "").trim().toLowerCase();
     if (!EMAIL.test(normalizedEmail) || typeof password !== "string") throw Object.assign(new Error("Email or password is incorrect."), { status: 401 });
     const { rows } = await pool.query(
-        `SELECT id, firebase_uid AS auth_uid, email, full_name, phone, password_salt, password_hash, created_at, updated_at, local_token_version
+        `SELECT id, firebase_uid AS auth_uid, email, full_name, phone, avatar_url,
+                password_salt, password_hash, created_at, updated_at, local_token_version
          FROM users WHERE lower(email) = $1 LIMIT 1`, [normalizedEmail]
     );
     const user = rows[0];

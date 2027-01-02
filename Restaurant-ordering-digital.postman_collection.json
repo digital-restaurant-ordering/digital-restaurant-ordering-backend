@@ -1,0 +1,2046 @@
+{
+  "info": {
+    "_postman_id": "9a28314c-72eb-4bbe-9656-75f45e128f56",
+    "name": "Restaurant-ordering-digital",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "60721995",
+    "_collection_link": "https://go.postman.co/collection/60721995-9a28314c-72eb-4bbe-9656-75f45e128f56?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "api backend testing",
+      "item": [
+        {
+          "name": "Menu and categories",
+          "item": [
+            {
+              "name": "menu",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/menu?restaurant_id=65cb46b8-e31a-4c4e-bf3b-2c2e4f681b29",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "menu"
+                  ],
+                  "query": [
+                    {
+                      "key": "restaurant_id",
+                      "value": "65cb46b8-e31a-4c4e-bf3b-2c2e4f681b29"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "menu detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/menu/070a3039-4647-4776-b61b-5e89a085dc24",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "menu",
+                    "070a3039-4647-4776-b61b-5e89a085dc24"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "categories",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0sd7}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"full_name\": \"Manager Test\",\r\n    \"email\": \"manager.sakura@gmail.com\",\r\n    \"password\": \"manager12345!\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/categories?restaurant_id=5dbdf4c7-e946-4bef-84b2-de2b0496014b",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "categories"
+                  ],
+                  "query": [
+                    {
+                      "key": "restaurant_id",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b",
+                      "type": "text"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "create menu",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0agy}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/menu",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "menu"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "update menu",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0qvh}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"name\": \"Small Plates\",\r\n  \"description\": \"Starters and small dishes\",\r\n  \"sort_order\": 1,\r\n  \"is_active\": true\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/categories/:id",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "categories",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "ce63f918-2da6-429f-a883-d2041a7bc605"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "System and authentication",
+          "item": [
+            {
+              "name": "api base url",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "heath",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/health",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "health"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "auth",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/auth/me",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "me"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "firebase login",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"manager.sakura@gmail.com\",\n  \"password\": \"manager12345!\",\n  \"returnSecureToken\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={{google_api_key_0rkq}}",
+                  "protocol": "https",
+                  "host": [
+                    "identitytoolkit",
+                    "googleapis",
+                    "com"
+                  ],
+                  "path": [
+                    "v1",
+                    "accounts:signInWithPassword"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{google_api_key_0rkq}}"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "restaurant",
+          "item": [
+            {
+              "name": "restaurants",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "one restaurant",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "795c5b54-22bb-4279-a5f1-db3aef2c7742"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "branches",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/branches",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "branches"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "change name",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"description\": \"Authentic Japanese cuisine, freshly prepared with quality ingredients.\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:id",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "795c5b54-22bb-4279-a5f1-db3aef2c7742"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "authentication",
+          "item": [
+            {
+              "name": "sync",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/sync",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "sync"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "me",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/me",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "register",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_07mw}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"full_name\": \"Manager Test\",\n    \"email\": \"manager.norestaurant@gmail.com\",\n    \"password\": \"manager12345!\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/register",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "register"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "login",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"email\": \"manager.sakura@gmail.com\",\r\n    \"password\": \"manager12345!@\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/login",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "login"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "my memberships",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/me/memberships",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me",
+                    "memberships"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "set local password",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0qvh}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"password\": \"manager12345!@\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/me/set-password",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me",
+                    "set-password"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "upload avatar",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "avatar",
+                      "type": "file",
+                      "uuid": "c02e3e21-1c74-4763-a52a-ba080ae94ab4",
+                      "src": "/C:/Users/SAKREACH.CHHOUM/Pictures/10-B-grade.jpg"
+                    }
+                  ]
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/me/avatar",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me",
+                    "avatar"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "delete avatar",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "avatar",
+                      "type": "file",
+                      "uuid": "8c4c002f-5b61-4694-9b08-acb5f9b8a48a",
+                      "src": "/C:/Users/SAKREACH.CHHOUM/Pictures/10-B-grade.jpg"
+                    }
+                  ]
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/users/me/avatar",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me",
+                    "avatar"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Branches, tables, and branch menu",
+          "item": [
+            {
+              "name": "branches",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/branches",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "branches"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "create new branch",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"name\": \"Sakura Riverside Branch\",\r\n  \"address\": \"Riverside, Phnom Penh, Cambodia\",\r\n  \"phone\": null\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/branches",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "branches"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "update branch",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_07mw}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/branches/:id",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "branches",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "7af4b9e5-f928-4237-ae2a-3539c0288b93"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "del branch",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_07mw}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/branches/:id",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "branches",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "7af4b9e5-f928-4237-ae2a-3539c0288b93"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "detail",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "http://localhost:5000 /api/v1/restaurants/:restaurantId/branches/manage",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000 ",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "branches",
+                    "manage"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "order and kitchen",
+          "item": [
+            {
+              "name": "order",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"order_type\":\"pickup\",\"branch_id\":\"0b8e4e30-e19e-4316-8569-5483187a865d\",\"items\":[{\"menu_item_id\":\"28a02245-aecf-427e-84cc-6d5325dfdfbb\",\"quantity\":1}]}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "branch_id",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "order by customer",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0n4k}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders/me",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders",
+                    "me"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "order owner",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0rpv}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders/:id",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "9ea52e0f-28f5-40d4-90b1-514a66dbe058"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "staff role",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0qvh}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders/:id/status",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders",
+                    ":id",
+                    "status"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "92402064-8bab-4c50-92cf-5d1e6a32dab4"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "assigned branch",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders/branch/:branchId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders",
+                    "branch",
+                    ":branchId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "branchId",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "branch manager",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/orders/branch/:branchId/:orderId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "orders",
+                    "branch",
+                    ":branchId",
+                    ":orderId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "branchId",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d"
+                    },
+                    {
+                      "key": "orderId",
+                      "value": "a54e3244-ee2f-4f7d-bb57-63468ed8eb70"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "staff",
+          "item": [
+            {
+              "name": "get staff",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"email\": \"staff.delivery@gmail.com\",\r\n    \"password\": \"staff12345!\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/staff",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "staff"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "create staff",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"email\": \"staff.cashier@gmail.com\",\r\n  \"password\": \"staff12345!\",\r\n  \"role\": \"cashier\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/staff",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "staff"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "update staff",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"status\": \"inactive\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/staff/:membershipId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "staff",
+                    ":membershipId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    },
+                    {
+                      "key": "membershipId",
+                      "value": "966dd949-77cb-4462-b25b-a7eeaefe70a6"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "remove staff",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n        \"membership_id\": \"966dd949-77cb-4462-b25b-a7eeaefe70a6\",\r\n        \"restaurant_id\": \"5dbdf4c7-e946-4bef-84b2-de2b0496014b\",\r\n        \"branch_id\": \"0b8e4e30-e19e-4316-8569-5483187a865d\",\r\n        \"role\": \"cashier\",\r\n        \"status\": \"inactive\",\r\n        \"created_at\": \"2027-01-02T05:28:45.808Z\",\r\n        \"user_id\": \"7e81612b-89dc-40c5-8624-59332d3fe4e4\",\r\n        \"email\": \"staff.cashier@gmail.com\",\r\n        \"full_name\": \"Customer\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/:restaurantId/staff/:membershipId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    ":restaurantId",
+                    "staff",
+                    ":membershipId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "restaurantId",
+                      "value": "5dbdf4c7-e946-4bef-84b2-de2b0496014b"
+                    },
+                    {
+                      "key": "membershipId",
+                      "value": "966dd949-77cb-4462-b25b-a7eeaefe70a6"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "create staff",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_12bf}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"email\":\"staff.cashier@gmail.com\",\"password\":\"staff12345!\",\"role\":\"cashier\",\"branch_id\":\"0b8e4e30-e19e-4316-8569-5483187a865d\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/restaurants/5dbdf4c7-e946-4bef-84b2-de2b0496014b/staff?branch_id=0b8e4e30-e19e-4316-8569-5483187a865d",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "restaurants",
+                    "5dbdf4c7-e946-4bef-84b2-de2b0496014b",
+                    "staff"
+                  ],
+                  "query": [
+                    {
+                      "key": "branch_id",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "payments",
+          "item": [
+            {
+              "name": "public qr",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_07mw}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/aba-qr",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "aba-qr"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "order owner",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0kc7}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"payment_method\": \"aba_qr\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/orders/:orderId",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "orders",
+                    ":orderId"
+                  ],
+                  "variable": [
+                    {
+                      "key": "orderId",
+                      "value": "49665776-c98b-48fb-9998-1b873fd7e8c7"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "pending order",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0qvh}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/branch/:branchId/pending-orders",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "branch",
+                    ":branchId",
+                    "pending-orders"
+                  ],
+                  "variable": [
+                    {
+                      "key": "branchId",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "branch order",
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              },
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0qvh}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": ""
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/branch/:branchId/orders",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "branch",
+                    ":branchId",
+                    "orders"
+                  ],
+                  "variable": [
+                    {
+                      "key": "branchId",
+                      "value": "0b8e4e30-e19e-4316-8569-5483187a865d"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "confirm",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"verification_method\": \"merchant_app\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/:paymentId/confirm",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    ":paymentId",
+                    "confirm"
+                  ],
+                  "variable": [
+                    {
+                      "key": "paymentId",
+                      "value": "6378c659-8bff-46ff-8025-0959b1b6a0ce"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "rejected",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{json_web_token_0jg2}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"reason\": \"Payment receipt is unclear. Please upload a clearer payment confirmation.\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/:paymentId/reject",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    ":paymentId",
+                    "reject"
+                  ],
+                  "variable": [
+                    {
+                      "key": "paymentId",
+                      "value": "3b62e0bc-3aac-4bd1-b6d3-51b466059538"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "refund",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{auth_secret_0vpn}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"reason\": \"I don't want this money.\"\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "http://localhost:5000/api/v1/payments/:paymentId/refund",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "5000",
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    ":paymentId",
+                    "refund"
+                  ],
+                  "variable": [
+                    {
+                      "key": "paymentId",
+                      "value": "c0b50558-9222-432d-b0ec-fa6acbcd186b"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "auth_password_0q3b",
+      "secret": true
+    },
+    {
+      "key": "google_api_key_0rkq",
+      "secret": true
+    },
+    {
+      "key": "json_web_token_01a4",
+      "secret": true
+    },
+    {
+      "key": "auth_secret_12jg",
+      "secret": true
+    },
+    {
+      "key": "auth_secret_04l9",
+      "secret": true
+    },
+    {
+      "key": "json_web_token_0n4k",
+      "secret": true
+    },
+    {
+      "key": "json_web_token_04lh",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "62453650-427f-42d6-bf07-ef577f94c8da",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_07mw",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "32563e8b-6d8d-4c3c-bd3d-706083913115",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_0qvh",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "3a1e3ff0-e8ca-4bb0-8af7-3d1b02bbf64b",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_0l3f",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "56e9e1fb-20f8-4885-858f-a3ca06b11d76",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_0agy",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "950ce4e3-ae75-4f68-8832-28afd58c22b3",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_0sd7",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "8155dd8a-ead0-4d8b-9819-bf269db81826",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "auth_secret_0vpn",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "6e90a726-e763-4840-bbf7-43701fb5fe65",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "json_web_token_0jg2",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "5d05ffc7-dbca-4069-b898-a0f4ae0bf753",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "json_web_token_12bf",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "ba356fe2-6066-44e1-b1a7-c6aa1cfff7d0",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "json_web_token_0rpv",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "555ffdd2-0e63-47c1-81f2-b5391a9a2e3d",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    },
+    {
+      "key": "json_web_token_0kc7",
+      "secret": true,
+      "source": {
+        "provider": "postman",
+        "postman": {
+          "type": "cloud",
+          "secretId": "0cb80822-d6f0-474d-b2ef-91d38f110b1c",
+          "vaultId": "b172c7af-bc34-4f75-8009-90c80295264a"
+        }
+      }
+    }
+  ]
+}

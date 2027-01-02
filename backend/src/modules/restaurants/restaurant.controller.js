@@ -4,6 +4,35 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const RESTAURANT_STATUSES = new Set(["active", "inactive", "suspended"]);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
+function validateImageUrl(value) {
+    if (value === null) return { value: null };
+    if (typeof value !== "string") return { error: "image_url must be an HTTP(S) URL, a relative path, or null." };
+
+    const imageUrl = value.trim();
+    if (!imageUrl) return { value: null };
+    if (imageUrl.length > 2048 || /[\u0000-\u001f\u007f\\]/.test(imageUrl)) {
+        return { error: "image_url must be at most 2048 characters and contain no control characters or backslashes." };
+    }
+
+    if (/^[a-z][a-z\d+.-]*:/i.test(imageUrl)) {
+        try {
+            const parsed = new URL(imageUrl);
+            if (!["http:", "https:"].includes(parsed.protocol)
+                || !parsed.hostname
+                || parsed.username
+                || parsed.password) {
+                return { error: "image_url must be an HTTP(S) URL, a relative path, or null." };
+            }
+        } catch {
+            return { error: "image_url must be an HTTP(S) URL, a relative path, or null." };
+        }
+    } else if (imageUrl.startsWith("//")) {
+        return { error: "image_url must be an HTTP(S) URL, a relative path, or null." };
+    }
+
+    return { value: imageUrl };
+}
+
 export async function getRestaurants(req, res, next) {
     try {
         return res.json({ success: true, restaurants: await listRestaurants() });
@@ -70,6 +99,11 @@ export async function patchRestaurant(req, res, next) {
             return fail(res, 400, "status must be active, inactive, or suspended.");
         }
         changes.status = body.status;
+    }
+    if (body.image_url !== undefined) {
+        const image = validateImageUrl(body.image_url);
+        if (image.error) return fail(res, 400, image.error);
+        changes.imageUrl = image.value;
     }
     if (Object.keys(changes).length === 0) return fail(res, 400, "Provide at least one restaurant field to update.");
 

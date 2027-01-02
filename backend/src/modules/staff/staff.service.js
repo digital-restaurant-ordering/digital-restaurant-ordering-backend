@@ -36,18 +36,38 @@ async function requireVerifiedFirebaseIdentity(user) {
     }
 }
 
-async function requireRestaurantAdmin(client, firebaseUid, restaurantId, lockRestaurant = false) {
+async function requireStaffAccess(client, firebaseUid, restaurantId, lockRestaurant = false) {
     const { rows } = await client.query(
-        `SELECT r.id
+        `SELECT r.id, rm.role, rm.branch_id
          FROM restaurants r
-         JOIN restaurant_memberships rm ON rm.restaurant_id = r.id
-          AND rm.branch_id IS NULL AND rm.role = 'admin' AND rm.status = 'active'
+         JOIN restaurant_memberships rm ON rm.restaurant_id = r.id AND rm.status = 'active'
          JOIN users u ON u.id = rm.user_id AND u.firebase_uid = $1
+         LEFT JOIN branches b ON b.id = rm.branch_id
+                            AND b.restaurant_id = r.id
+                            AND b.status = 'active'
          WHERE r.id = $2 AND r.status = 'active'
-         LIMIT 1${lockRestaurant ? " FOR UPDATE OF r" : ""}`,
+           AND ((rm.role = 'admin' AND rm.branch_id IS NULL)
+                OR (rm.role = 'manager' AND rm.branch_id = b.id))
+         ORDER BY CASE WHEN rm.role = 'admin' THEN 0 ELSE 1 END, rm.branch_id
+         ${lockRestaurant ? "FOR UPDATE OF r" : ""}`,
         [firebaseUid, restaurantId]
     );
-    if (!rows[0]) throw httpError(403, "An active restaurant-wide Admin membership is required.");
+    const isRestaurantAdmin = rows.some(({ role, branch_id: branchId }) =>
+        role === "admin" && branchId === null
+    );
+    const branchIds = [...new Set(rows
+        .filter(({ role, branch_id: branchId }) => role === "manager" && branchId !== null)
+        .map(({ branch_id: branchId }) => branchId))];
+    if (!isRestaurantAdmin && branchIds.length === 0) {
+        throw httpError(403, "An active restaurant-wide Admin or assigned branch Manager membership is required.");
+    }
+    return { isRestaurantAdmin, branchIds };
+}
+
+function requireAssignedManagerBranch(access, branchId) {
+    if (!access.isRestaurantAdmin && !access.branchIds.includes(branchId)) {
+        throw httpError(403, "Managers may manage staff only in their assigned branches.");
+    }
 }
 
 function validateScope(role, branchId) {
@@ -73,7 +93,9 @@ async function assertActiveAdminRemains(client, restaurantId) {
 export async function listRestaurantStaff({ firebaseUid, restaurantId }) {
     const client = await pool.connect();
     try {
-        await requireRestaurantAdmin(client, firebaseUid, restaurantId);
+        const access = await requireStaffAccess(client, firebaseUid, restaurantId);
+        const branchFilter = access.isRestaurantAdmin ? "" : "AND rm.branch_id = ANY($2::uuid[])";
+        const params = access.isRestaurantAdmin ? [restaurantId] : [restaurantId, access.branchIds];
         const { rows } = await client.query(
             `SELECT rm.id AS membership_id, rm.restaurant_id, rm.branch_id,
                     b.name AS branch_name, rm.role, rm.status, rm.created_at,
@@ -81,9 +103,12 @@ export async function listRestaurantStaff({ firebaseUid, restaurantId }) {
              FROM restaurant_memberships rm
              JOIN users u ON u.id = rm.user_id
              LEFT JOIN branches b ON b.id = rm.branch_id
+                                  AND b.restaurant_id = rm.restaurant_id
              WHERE rm.restaurant_id = $1 AND rm.role <> 'customer'
+               AND (rm.branch_id IS NULL OR b.id IS NOT NULL)
+               ${branchFilter}
              ORDER BY CASE WHEN rm.role = 'admin' THEN 0 ELSE 1 END,
-                      lower(u.full_name), lower(u.email), rm.id`, [restaurantId]);
+                      lower(u.full_name), lower(u.email), rm.id`, params);
         return rows;
     } finally { client.release(); }
 }
@@ -94,8 +119,9 @@ export async function createStaffMembership({ firebaseUid, restaurantId, email, 
     let releaseError;
     try {
         await client.query("BEGIN"); started = true;
-        await requireRestaurantAdmin(client, firebaseUid, restaurantId, true);
+        const access = await requireStaffAccess(client, firebaseUid, restaurantId, true);
         validateScope(role, branchId);
+        requireAssignedManagerBranch(access, branchId);
         await requireValidBranch(client, restaurantId, branchId);
         const { rows: users } = await client.query(
             `SELECT id, firebase_uid, email, full_name
@@ -114,7 +140,7 @@ export async function createStaffMembership({ firebaseUid, restaurantId, email, 
              VALUES ($1, $2, $3, $4, 'active')
              RETURNING id AS membership_id, restaurant_id, branch_id, role, status, created_at`,
             [user.id, restaurantId, branchId, role]);
-        await assertActiveAdminRemains(client, restaurantId);
+        if (role === "admin") await assertActiveAdminRemains(client, restaurantId);
         await client.query("COMMIT"); started = false;
         return { ...rows[0], user_id: user.id, email: user.email, full_name: user.full_name };
     } catch (error) {
@@ -129,16 +155,22 @@ export async function updateStaffMembership({ firebaseUid, restaurantId, members
     let releaseError;
     try {
         await client.query("BEGIN"); started = true;
-        await requireRestaurantAdmin(client, firebaseUid, restaurantId, true);
+        const access = await requireStaffAccess(client, firebaseUid, restaurantId, true);
         const { rows: currentRows } = await client.query(
             `SELECT id, user_id, role, branch_id, status FROM restaurant_memberships
              WHERE id = $1 AND restaurant_id = $2 FOR UPDATE`, [membershipId, restaurantId]);
         const current = currentRows[0];
         if (!current) { await client.query("ROLLBACK"); started = false; return null; }
+        requireAssignedManagerBranch(access, current.branch_id);
         const nextRole = changes.role ?? current.role;
         const nextBranchId = changes.branchId === undefined ? current.branch_id : changes.branchId;
         const nextStatus = changes.status ?? current.status;
+        const removesActiveRestaurantAdmin = current.role === "admin"
+            && current.branch_id === null
+            && current.status === "active"
+            && !(nextRole === "admin" && nextBranchId === null && nextStatus === "active");
         validateScope(nextRole, nextBranchId);
+        requireAssignedManagerBranch(access, nextBranchId);
         await requireValidBranch(client, restaurantId, nextBranchId);
         if (nextStatus === "active") {
             const { rows: users } = await client.query(
@@ -150,7 +182,7 @@ export async function updateStaffMembership({ firebaseUid, restaurantId, members
             `UPDATE restaurant_memberships SET role = $3, branch_id = $4, status = $5
              WHERE id = $1 AND restaurant_id = $2`,
             [membershipId, restaurantId, nextRole, nextBranchId, nextStatus]);
-        await assertActiveAdminRemains(client, restaurantId);
+        if (removesActiveRestaurantAdmin) await assertActiveAdminRemains(client, restaurantId);
         const { rows } = await client.query(
             `SELECT rm.id AS membership_id, rm.restaurant_id, rm.branch_id, b.name AS branch_name,
                     rm.role, rm.status, rm.created_at, u.id AS user_id, u.firebase_uid, u.email, u.full_name

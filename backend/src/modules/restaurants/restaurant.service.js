@@ -1,7 +1,7 @@
 import pool from "../../config/database.js";
 
 const restaurantFields = `
-    id, name, description, status, created_at, updated_at
+    id, name, description, image_url, status, created_at, updated_at
 `;
 
 export async function listRestaurants() {
@@ -88,6 +88,7 @@ export async function updateRestaurant(id, changes, firebaseUid) {
          SET name = COALESCE($2, r.name),
              description = CASE WHEN $3 THEN $4 ELSE r.description END,
              status = COALESCE($5, r.status),
+             image_url = CASE WHEN $6 THEN $7 ELSE r.image_url END,
              updated_at = NOW()
          WHERE r.id = $1
            AND NOT (r.status = 'suspended' AND $5 = 'active')
@@ -95,19 +96,21 @@ export async function updateRestaurant(id, changes, firebaseUid) {
                SELECT 1
                FROM restaurant_memberships rm
                JOIN users u ON u.id = rm.user_id
-               WHERE u.firebase_uid = $6
+               WHERE u.firebase_uid = $8
                  AND rm.restaurant_id = r.id
                  AND rm.branch_id IS NULL
                  AND rm.status = 'active'
                  AND rm.role = 'admin'
            )
-         RETURNING ${restaurantFields}`,
+         RETURNING r.id, r.name, r.description, r.image_url, r.status, r.created_at, r.updated_at`,
         [
             id,
             changes.name ?? null,
             changes.description !== undefined,
             changes.description ?? null,
             changes.status ?? null,
+            changes.imageUrl !== undefined,
+            changes.imageUrl ?? null,
             firebaseUid
         ]
     );

@@ -33,6 +33,7 @@ export const syncUser = async (authenticatedUser) => {
             email,
             full_name,
             phone,
+            avatar_url,
             created_at,
             updated_at
         `,
@@ -52,6 +53,7 @@ export const getUserByFirebaseUid = async (uid) => {
             email,
             full_name,
             phone,
+            avatar_url,
             created_at,
             updated_at
         FROM users
@@ -72,6 +74,7 @@ export const getMembershipsByUserId = async (userId) => {
             rm.id,
             rm.restaurant_id,
             r.name AS restaurant_name,
+            r.image_url,
             r.status AS restaurant_status,
             rm.branch_id,
             b.name AS branch_name,
@@ -112,6 +115,7 @@ export const updateUserProfile = async (uid, profile) => {
             email,
             full_name,
             phone,
+            avatar_url,
             created_at,
             updated_at
         `,

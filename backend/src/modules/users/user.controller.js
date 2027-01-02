@@ -5,7 +5,56 @@ import {
     getMembershipsByUserId,
     updateUserProfile
 } from "./user.service.js";
+import { deleteUserAvatar, uploadUserAvatar } from "./avatar.service.js";
 import { revokeLocalTokens, setPasswordForExistingUser } from "./password-auth.js";
+
+export async function uploadMyAvatar(req, res, next) {
+    if (!req.avatarFile) {
+        return res.status(400).json({ success: false, message: "An avatar file is required." });
+    }
+
+    try {
+        const result = await uploadUserAvatar(req.user.uid, req.avatarFile);
+        if (!result) {
+            return res.status(404).json({
+                success: false,
+                message: "User profile not found. Please synchronize your profile first."
+            });
+        }
+        return res.status(200).json({
+            success: true,
+            message: "Avatar updated successfully.",
+            user: result.user,
+            ...(result.cleanupWarning
+                ? { warning: "The previous avatar could not be removed from storage." }
+                : {})
+        });
+    } catch (error) {
+        return next(error);
+    }
+}
+
+export async function deleteMyAvatar(req, res, next) {
+    try {
+        const result = await deleteUserAvatar(req.user.uid);
+        if (!result) {
+            return res.status(404).json({
+                success: false,
+                message: "User profile not found. Please synchronize your profile first."
+            });
+        }
+        return res.status(200).json({
+            success: true,
+            message: "Avatar removed successfully.",
+            user: result.user,
+            ...(result.cleanupWarning
+                ? { warning: "The avatar was removed from your profile, but its storage object could not be deleted." }
+                : {})
+        });
+    } catch (error) {
+        return next(error);
+    }
+}
 
 export const logout = async (req, res, next) => {
     try {
